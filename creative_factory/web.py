@@ -13,9 +13,10 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import analysis, elevenlabs, naming, qa
+from . import analysis, angles as angles_mod, elevenlabs, naming, packshot, qa
 from .auth import AuthError, GoogleAuth
 from .drive import FOLDER, Drive
+from .draft import SHARED, DraftError, DraftStore
 from .jobs import JobStore, Worker
 from .pipeline import JobSpec, run_job, validate
 from .registry import Registry
@@ -37,6 +38,7 @@ if auth is not None and DEV_USER:
 drive = Drive(DRIVE_ROOT_ID)
 registry = Registry(os.path.join(DATA_DIR, "registry.json"), scan=drive.scan_games)
 store = JobStore(os.path.join(DATA_DIR, "jobs.json"))
+drafts = DraftStore(os.path.join(DATA_DIR, "drafts"))
 
 
 def _handler(spec: dict, work: str, say) -> dict:
@@ -217,6 +219,8 @@ def voices(user: str = Depends(current_user)):
 
 @app.post("/api/jobs")
 def create_job(spec: dict, user: str = Depends(current_user)):
+    spec = dict(spec)
+    draft_id = spec.pop("draft_id", None)
     known = {f.name for f in fields(JobSpec)}
     unknown = set(spec) - known
     if unknown:
@@ -225,6 +229,25 @@ def create_job(spec: dict, user: str = Depends(current_user)):
     missing = [name for name in required if not spec.get(name)]
     if missing:
         raise HTTPException(400, f"missing: {', '.join(missing)}")
+    if spec.get("angles"):
+        # packshots come only from an approved draft; whatever the client sends is ignored, never trusted
+        if not draft_id:
+            raise HTTPException(400, "angles need a draft_id: preview and approve the packshots first")
+        try:
+            draft = drafts.get(str(draft_id))
+            spec["angle_count"] = len(spec["angles"])
+            if draft.d["angle_count"] != spec["angle_count"]:
+                raise DraftError(f"the packshots were prepared for {draft.d['angle_count']} angles, the ad has "
+                                 f"{spec['angle_count']}; open the packshot step again")
+            if sorted(draft.d["ratios"]) != sorted(spec.get("ratios") or []):
+                raise DraftError("the sizes changed after the packshots were approved; open the packshot step again")
+            spec["packshots"] = draft.final_specs()
+            for a, v in zip(spec["angles"], draft.versions()):
+                a["packshot"] = draft.overrides_for(v) or None
+        except DraftError as e:
+            raise HTTPException(400, str(e))
+    elif spec.get("packshots"):
+        raise HTTPException(400, "packshots are only accepted with angles")
     parsed = JobSpec(**spec)
     problems = validate(parsed)
     if problems:
@@ -235,7 +258,8 @@ def create_job(spec: dict, user: str = Depends(current_user)):
 @app.get("/api/jobs")
 def list_jobs(user: str = Depends(current_user)):
     return [{k: j[k] for k in ("id", "user", "status", "created", "finished", "error")}
-            | {"game": j["spec"].get("game"), "concept": j["spec"].get("concept")} for j in store.recent()]
+            | {"game": j["spec"].get("game"), "concept": j["spec"].get("concept"),
+                "angles": len(j["spec"].get("angles") or []) or 1} for j in store.recent()]
 
 
 @app.get("/api/jobs/{job_id}")
@@ -246,24 +270,164 @@ def get_job(job_id: str, user: str = Depends(current_user)):
     return job
 
 
+# -- packshot drafts: preview, edit, undo, approve (the render only takes approved packshots) --------------
+PREVIEW_SIZE = {"9x16": (540, 960), "4x5": (540, 675), "16x9": (960, 540)}
+_FILE_ID = re.compile(r"^[\w-]{10,100}$")
+_asset_lock = threading.Lock()
+
+
+def _draft(draft_id: str):
+    try:
+        return drafts.get(draft_id)
+    except DraftError as e:
+        raise HTTPException(404, str(e))
+
+
+def _local_image(file_id: str | None) -> str | None:
+    """Path of a Drive image in the local cache (downloaded once), or None for no image."""
+    if not file_id:
+        return None
+    if not _FILE_ID.match(file_id):
+        raise HTTPException(400, "bad file id")
+    path = os.path.join(DATA_DIR, "cache", file_id)
+    with _asset_lock:
+        if not os.path.exists(path):
+            meta = drive.metadata(file_id, "id,mimeType,size")
+            if not meta["mimeType"].startswith("image/") or int(meta.get("size") or 0) > 15_000_000:
+                raise HTTPException(400, "the icon and the background must be images under 15 MB")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            drive.download(file_id, path + ".part")
+            os.replace(path + ".part", path)
+    return path
+
+
+def _changes(body: dict) -> dict:
+    changes = body.get("changes")
+    if not isinstance(changes, dict) or not changes:
+        raise HTTPException(400, "changes must be an object like {\"cta\": \"INSTALL\"}")
+    return changes
+
+
+@app.post("/api/drafts")
+def create_draft(body: dict, user: str = Depends(current_user)):
+    try:
+        draft = drafts.create(str(body.get("game", ""))[:80], body.get("ratios") or ["9x16", "4x5", "16x9"],
+                              int(body.get("angle_count", angles_mod.DEFAULT_ANGLE_COUNT)), body.get("shared") or {})
+    except (DraftError, ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    return draft.summary()
+
+
+@app.get("/api/drafts/{draft_id}")
+def get_draft(draft_id: str, user: str = Depends(current_user)):
+    return _draft(draft_id).summary()
+
+
+@app.put("/api/drafts/{draft_id}/config")
+def configure_draft(draft_id: str, body: dict, user: str = Depends(current_user)):
+    draft = _draft(draft_id)
+    try:
+        draft.configure(int(body["angle_count"]) if "angle_count" in body else None, body.get("ratios"))
+    except (DraftError, ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    return draft.summary()
+
+
+@app.post("/api/drafts/{draft_id}/packshots/{version}")
+def edit_packshot(draft_id: str, version: int, body: dict, user: str = Depends(current_user)):
+    """Change the shared packshot (version 0) or one angle's own settings; null on an angle follows the shared one."""
+    draft = _draft(draft_id)
+    changes = _changes(body)
+    _local_image(changes.get("icon")), _local_image(changes.get("bg_image"))  # fail now, not in the preview
+    try:
+        draft.edit(version, changes)
+    except (DraftError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return draft.summary()
+
+
+@app.post("/api/drafts/{draft_id}/packshots/{version}/undo")
+def undo_packshot(draft_id: str, version: int, user: str = Depends(current_user)):
+    draft = _draft(draft_id)
+    try:
+        draft.undo(version)
+    except DraftError as e:
+        raise HTTPException(400, str(e))
+    return draft.summary()
+
+
+@app.get("/api/drafts/{draft_id}/preview/{version}/{ratio}.png")
+def packshot_preview(draft_id: str, version: int, ratio: str, user: str = Depends(current_user)):
+    draft = _draft(draft_id)
+    if ratio not in PREVIEW_SIZE or ratio not in draft.d["ratios"]:
+        raise HTTPException(404, "no such size in this ad")
+    try:
+        spec = draft.spec_for(version)
+        path = draft.preview_path(version, ratio)
+        if not path.exists():
+            w, h = PREVIEW_SIZE[ratio]
+            packshot.render_preview(spec, str(path), w, h, ratio, _local_image(spec["icon"]), _local_image(spec["bg_image"]))
+        draft.mark_previewed(version, ratio)
+    except (DraftError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/drafts/{draft_id}/approve/{version}")
+def approve_packshot(draft_id: str, version: int, user: str = Depends(current_user)):
+    draft = _draft(draft_id)
+    try:
+        draft.approve(version)
+    except DraftError as e:
+        raise HTTPException(400, str(e))
+    return draft.summary()
+
+
 # -- AI suggestions (cut, crop, hook, script) ---------------------------------------
 _analyses: dict[str, dict] = {}
 
 
-def _run_analysis(task_id: str, game: str, footage_id: str, brief: str, lang: str) -> None:
+def angle_brief(brief: str, index: int, total: int, others: list) -> str:
+    """The user's brief plus what makes this angle different from the others already planned."""
+    if total < 2:
+        return brief
+    seen = "".join(f"\n  - angle {o['n']}: hook \"{str(o.get('hook', ''))[:80]}\"; says: "
+                   f"\"{' '.join(str(l)[:120] for l in o.get('lines', []))[:300]}\"" for o in others[:2])
+    extra = (f"This is angle {index} of {total} for the SAME game: {total} separate ads that will be A/B tested. "
+             "Each angle must sell the game differently, with a different viewer emotion or motive, a different "
+             "moment or feature of the gameplay, a different hook idea and different voiceover content. "
+             "Do not reword another angle." + (f" Angles already planned, do not repeat their idea:{seen}" if seen else ""))
+    return (brief.strip() + "\n\n" + extra).strip()
+
+
+def _run_analysis(task_id: str, game: str, footage_id: str, brief: str, lang: str,
+                  total: int = 1, index: int = 1, others: list = (), every: bool = False) -> None:
+    """One suggestion for angle `index` of `total`, or (every=True) one per angle, each steered away from the others."""
     try:
         with tempfile.TemporaryDirectory() as work:
             video = drive.download(footage_id, os.path.join(work, "footage.mp4"))
             duration = qa.probe(video).duration_s
-            result = analysis.suggest(video, work, game, brief, duration, lang)
-        _analyses[task_id] = {"status": "done", "result": result, "duration": duration}
+            if not every:
+                result = analysis.suggest(video, work, game, angle_brief(brief, index, total, list(others)),
+                                          duration, lang)
+                _analyses[task_id] = {"status": "done", "result": result, "duration": duration}
+                return
+            results: list[dict] = []
+            for n in range(1, total + 1):
+                _analyses[task_id] = {"status": "running", "done": n - 1, "of": total}
+                done = [{"n": i + 1, "hook": r["hook"], "lines": [l["text"] for l in r["lines"]]}
+                        for i, r in enumerate(results)]
+                results.append(analysis.suggest(video, os.path.join(work, f"a{n}"), game,
+                                                angle_brief(brief, n, total, done), duration, lang))
+        _analyses[task_id] = {"status": "done", "results": results, "duration": duration}
     except Exception as e:
         _analyses[task_id] = {"status": "failed", "error": str(e) or type(e).__name__}
 
 
 @app.get("/api/config")
 def config(user: str = Depends(current_user)):
-    return {"ai": analysis.provider() is not None}
+    return {"ai": analysis.provider() is not None, "max_angles": angles_mod.MAX_ANGLES,
+            "default_angles": angles_mod.DEFAULT_ANGLE_COUNT}
 
 
 @app.post("/api/analyze")
@@ -277,8 +441,16 @@ def analyze(body: dict, user: str = Depends(current_user)):
     _analyses[task_id] = {"status": "running"}
     for old in list(_analyses)[:-50]:  # keep the dict small
         _analyses.pop(old, None)
+    try:
+        total = min(max(int(body.get("total", 1)), 1), angles_mod.MAX_ANGLES)
+        index = min(max(int(body.get("index", 1)), 1), total)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "total and index are numbers")
+    others = [{"n": int(o.get("n", 0)), "hook": str(o.get("hook", ""))[:200], "lines": [str(l)[:200] for l in o.get("lines", [])[:6]]}
+              for o in (body.get("others") or [])[:2] if isinstance(o, dict)]
     threading.Thread(target=_run_analysis, daemon=True, args=(
-        task_id, game, footage_id, str(body.get("brief", ""))[:2000], str(body.get("lang", "EN"))[:2])).start()
+        task_id, game, footage_id, str(body.get("brief", ""))[:2000], str(body.get("lang", "EN"))[:2],
+        total, index, others, bool(body.get("every")))).start()
     return {"id": task_id}
 
 

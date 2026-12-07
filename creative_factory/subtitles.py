@@ -80,16 +80,21 @@ def ass_document(words: Iterable[Word], style: str, width: int = 1080, height: i
         raise ValueError(f"unknown subtitle style {style!r}")
     words = sorted(words, key=lambda w: w[1])
     pop = style == "pop"
-    size = 80 if pop else 62
+    # Other frame sizes keep the look of the 9:16 master: sizes scale with the height and the text stays inside
+    # the central 9:16 column (where the gameplay is), clear of the blurred borders.
+    k = height / 1920
+    margin_lr = round(70 * k + max(0.0, width - height * 9 / 16) / 2)
+    margin_v = round(SAFE_BOTTOM * k)
+    size = round((80 if pop else 62) * k)
     box = "" if pop else "&H70000000"
-    border = "1,7,3" if pop else "3,16,0"  # BorderStyle, Outline, Shadow
+    border = f"1,{round(7 * k)},{round(3 * k)}" if pop else f"3,{round(16 * k)},0"  # BorderStyle, Outline, Shadow
     head = (
         "[Script Info]\nScriptType: v4.00+\n"
         f"PlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Cap,Inter,{size},{WHITE},{WHITE},&H00000000,{box or '&H64000000'},-1,0,0,0,100,100,0,0,{border},2,70,70,{SAFE_BOTTOM},1\n\n"
+        f"Style: Cap,Inter,{size},{WHITE},{WHITE},&H00000000,{box or '&H64000000'},-1,0,0,0,100,100,0,0,{border},2,{margin_lr},{margin_lr},{margin_v},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     lines = []
     for group in chunk(words, 3 if pop else 5, 22 if pop else 30):

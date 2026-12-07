@@ -8,20 +8,22 @@ import math
 import os
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Callable, Optional
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import elevenlabs, naming, qa, sizing, subtitles
+from . import angles as angles_mod
+from . import effects, elevenlabs, naming, packshot, qa, sizing, subtitles
 from .drive import Drive
 from .registry import Registry
 
 FONT = "/usr/share/fonts/opentype/inter/Inter-Bold.otf"
-ENDCARD_S = 5.0
+ENDCARD_S = packshot.DURATION_S  # the end card and the packshot are both 5 s
 VIDEO_FOLDERS = ("Videos", "Video")
 FPS = 30
+PRESET = "medium"  # x264 preset of the final files; tests use a faster one
 RATIOS = {"9x16": (1080, 1920), "4x5": (1080, 1350), "16x9": (1920, 1080)}
 MIN_TOTAL_S, MAX_TOTAL_S = 30, 58  # never 60 s; one second of slack under the 59 s limit
 Progress = Callable[[str], None]
@@ -48,23 +50,33 @@ class JobSpec:
     ratios: list = field(default_factory=lambda: ["9x16", "4x5"])
     subtitles: str = "pop"  # off | pop | clean
     limit_mb: float = sizing.DEFAULT_LIMIT_MB
+    # Angles (see angles.py). No `angles` = the single creative described by the fields above (angle 1,
+    # old end card). With angles, each carries its own hook, voiceover, cut, effects, ...; fields it leaves
+    # out come from the top-level ones, and the end card is the approved packshot of that angle.
+    angle_count: int = 1  # the wizard sends 3 by default; a stored old job has no angles, so it counts as 1
+    angles: list = field(default_factory=list)
+    packshots: dict = field(default_factory=dict)  # {"1": packshot spec, ...}, filled in by the server from an approved draft
 
 
 def validate(spec: JobSpec) -> list[str]:
     problems = []
-    for name in ("game_folder_id", "game", "concept", "footage_id", "logo_id", "voice_id"):
+    for name in ("game_folder_id", "game", "concept", "footage_id", "logo_id"):
         if not getattr(spec, name):
             problems.append(f"{name} is required")
-    total = spec.trim_len + ENDCARD_S
-    if not MIN_TOTAL_S <= total <= MAX_TOTAL_S:
-        problems.append(f"total length is {total:g}s (gameplay + {ENDCARD_S:g}s end card); "
-                        f"it must be {MIN_TOTAL_S}-{MAX_TOTAL_S}s, so gameplay {MIN_TOTAL_S - ENDCARD_S:g}-{MAX_TOTAL_S - ENDCARD_S:g}s")
-    if spec.trim_start < 0:
-        problems.append("trim start cannot be negative")
-    if not 0 <= spec.crop_top_pct + spec.crop_bottom_pct < 40:
-        problems.append("crop percentages must be 0 or more and under 40 in total")
-    if not spec.lines or any(not str(l.get("text", "")).strip() for l in spec.lines):
-        problems.append("add at least one voiceover line and no empty lines")
+    resolved = angles_mod.resolve(spec)
+    if spec.angles and spec.angle_count != len(spec.angles):
+        problems.append(f"angle_count is {spec.angle_count} but {len(spec.angles)} angles were given")
+    problems += angles_mod.validate(resolved, ENDCARD_S, MIN_TOTAL_S, MAX_TOTAL_S)
+    if spec.angles:
+        missing = [str(a.version) for a in resolved if str(a.version) not in spec.packshots]
+        if missing:
+            problems.append(f"no approved packshot for angle {', '.join(missing)}")
+        else:
+            for key, ps in spec.packshots.items():
+                try:
+                    packshot.validate(ps)
+                except ValueError as e:
+                    problems.append(f"packshot v{key}: {e}")
     if not spec.ratios or any(r not in RATIOS for r in spec.ratios):
         problems.append(f"ratios must be among {sorted(RATIOS)}")
     if spec.subtitles not in subtitles.STYLES:
@@ -202,18 +214,26 @@ def build_audio(spec: JobSpec, work: str, total_s: float, out: str, say: Progres
     return warnings, words_abs
 
 
-def render_master(spec: JobSpec, footage: str, frames_dir: str, audio: str, out: str, total_s: float,
-                  ass_path: Optional[str] = None) -> None:
-    hook_file = os.path.join(os.path.dirname(out), "hook.txt")
+def _hook_filter(spec: JobSpec, hook_file: str) -> str:
     with open(hook_file, "w") as f:
         f.write(spec.hook.strip().replace("\\n", "\n"))
-    hook = ""
-    if spec.hook.strip():
-        hook = (f",drawtext=fontfile={FONT}:textfile={hook_file}:fontsize=80:fontcolor=white:text_align=center:"
-                f"x=(w-text_w)/2:y=230:box=1:boxcolor=0x173466@0.88:boxborderw=34:enable='lt(t,3.5)'")
+    if not spec.hook.strip():
+        return ""
+    return (f",drawtext=fontfile={FONT}:textfile={hook_file}:fontsize=80:fontcolor=white:text_align=center:"
+            f"x=(w-text_w)/2:y=230:box=1:boxcolor=0x173466@0.88:boxborderw=34:enable='lt(t,3.5)'")
+
+
+def _gameplay_chain(spec: JobSpec, hook: str) -> str:
+    """Crop, fps, blurred 9:16 fit and hook on input 0; ends at label [g]."""
     top, bottom = spec.crop_top_pct / 100, spec.crop_bottom_pct / 100
     crop = f"crop=iw:ih*{1 - top - bottom:.4f}:0:ih*{top:.4f}"
-    gameplay = (f"[0:v]{crop},fps={FPS}[c];[c]{_fit(1080, 1920).replace('[0:v]', '', 1)}{hook}[g]")
+    return f"[0:v]{crop},fps={FPS}[c];[c]{_fit(1080, 1920).replace('[0:v]', '', 1)}{hook}[g]"
+
+
+def render_master(spec: JobSpec, footage: str, frames_dir: str, audio: str, out: str, total_s: float,
+                  ass_path: Optional[str] = None) -> None:
+    hook = _hook_filter(spec, os.path.join(os.path.dirname(out), "hook.txt"))
+    gameplay = _gameplay_chain(spec, hook)
     fc = (f"{gameplay};[1:v]fps={FPS},setsar=1,fade=t=in:d=0.4[p];[g][p]concat=n=2:v=1:a=0[vc]")
     if ass_path:  # captions over the whole master, end card included
         escaped = ass_path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
@@ -244,6 +264,8 @@ def run_job(spec: JobSpec, drive: Drive, registry: Registry, work: str, say: Pro
         raise ValueError("; ".join(problems))
     today = today or date.today()
     os.makedirs(work, exist_ok=True)
+    if not angles_mod.is_legacy(spec):
+        return run_angles_job(spec, drive, registry, work, say, today)
 
     say("Reserving the creative id")
     prefix, creative_id = registry.reserve(spec.game, spec.manual_prefix)
@@ -297,3 +319,105 @@ def run_job(spec: JobSpec, drive: Drive, registry: Registry, work: str, say: Pro
                       "qa_ok": result.ok, "qa_problems": result.problems})
     return {"folder_id": folder_id, "folder_name": folder_name, "prefix": prefix, "creative_id": creative_id,
             "files": files, "warnings": warnings}
+
+
+# -- angles: 1-3 variants of one ad with an approved packshot each ---------------------------------------
+def _angle_spec(spec: JobSpec, a: angles_mod.Angle) -> JobSpec:
+    """The single-creative spec of one angle, so build_audio and the hook filter work unchanged."""
+    return replace(spec, footage_id=a.footage_id or spec.footage_id, voice_id=a.voice_id,
+                   music_prompt=a.music_prompt, trim_start=a.trim_start, trim_len=a.trim_len,
+                   crop_top_pct=a.crop_top_pct, crop_bottom_pct=a.crop_bottom_pct, hook=a.hook,
+                   lines=a.lines, angles=[], packshots={})
+
+
+def render_gameplay(spec: JobSpec, a: angles_mod.Angle, footage: str, out: str) -> None:
+    """Silent 9:16 gameplay of one angle: crop, blurred fit, hook, effects. Intermediate, near lossless."""
+    hook = _hook_filter(spec, os.path.splitext(out)[0] + "_hook.txt")
+    fc = _gameplay_chain(spec, hook) + ";" + effects.graph(a.effects, "g", "vout", 1080, 1920, FPS)
+    _run("ffmpeg", "-y", "-ss", str(spec.trim_start), "-t", str(spec.trim_len), "-i", footage,
+         "-filter_complex", fc, "-map", "[vout]", "-an", "-r", str(FPS), "-c:v", "libx264",
+         "-preset", "ultrafast" if PRESET == "ultrafast" else "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", out)
+
+
+def render_ratio(spec: JobSpec, gameplay: str, packshot_png: str, audio: str, ratio: str, out: str,
+                 total_s: float, ass_path: Optional[str] = None) -> None:
+    """One output file: the gameplay fitted to the ratio, then the packshot picture, captions and audio."""
+    w, h = RATIOS[ratio]
+    fit = "null" if ratio == "9x16" else _fit(w, h).replace("[0:v]", "", 1)
+    fc = (f"[0:v]{fit}[f];[1:v]fps={FPS},setsar=1,fade=t=in:d={packshot.FADE_S}[p];[f][p]concat=n=2:v=1:a=0[vc]")
+    if ass_path:
+        escaped = ass_path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+        fc += f";[vc]ass='{escaped}'[vout]"
+    else:
+        fc += ";[vc]null[vout]"
+    kbps = sizing.video_bitrate(total_s, spec.limit_mb) // 1000
+    _run("ffmpeg", "-y", "-i", gameplay, "-loop", "1", "-framerate", str(FPS), "-t", str(packshot.DURATION_S),
+         "-i", packshot_png, "-i", audio, "-filter_complex", fc, "-map", "[vout]", "-map", "2:a",
+         "-c:v", "libx264", "-preset", PRESET, "-b:v", f"{kbps}k", "-maxrate", f"{kbps}k",
+         "-bufsize", f"{2 * kbps}k", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart",
+         "-t", str(total_s), out)
+
+
+def run_angles_job(spec: JobSpec, drive: Drive, registry: Registry, work: str, say: Progress,
+                   today: Optional[date] = None) -> dict:
+    """Every angle in every ratio into one Drive folder: XY{id}_v1.._v3 files. Same result shape as run_job,
+    with `version`, `ratio` and `angle` added to each file."""
+    today = today or date.today()
+    angs = angles_mod.resolve(spec)
+    ids = {spec.footage_id, *(a.footage_id for a in angs if a.footage_id)}
+    ids |= {i for ps in spec.packshots.values() for i in (ps.get("icon"), ps.get("bg_image")) if i}
+
+    say("Reserving the creative id")
+    prefix, creative_id = registry.reserve(spec.game, spec.manual_prefix)
+
+    say("Downloading footage and assets from Drive")
+    local = {i: drive.download(i, os.path.join(work, f"asset_{n}")) for n, i in enumerate(sorted(ids))}
+    for a in angs:
+        duration = qa.probe(local[a.footage_id or spec.footage_id]).duration_s
+        if a.trim_start + a.trim_len > duration + 0.1:
+            raise ValueError(f"v{a.version}: footage is {duration:.1f}s long; start {a.trim_start:g}s + "
+                             f"length {a.trim_len:g}s runs past the end")
+
+    say("Creating the Drive folder")
+    folder_name = naming.folder_name(prefix, creative_id, spec.concept, today)
+    creatives = drive.ensure_path(spec.game_folder_id, str(today.year), "Creatives")
+    videos = drive.find_folder_ci(creatives, VIDEO_FOLDERS)
+    folder_id = drive.ensure_folder(videos or creatives, folder_name)
+
+    files, warnings = [], []
+    for a in angs:
+        tag = f"v{a.version}"
+        adir = os.path.join(work, tag)
+        os.makedirs(adir, exist_ok=True)
+        sub = _angle_spec(spec, a)
+        total = a.trim_len + ENDCARD_S
+        warns, words = build_audio(sub, adir, total, os.path.join(adir, "audio.m4a"), lambda t, tag=tag: say(f"{tag}: {t}"))
+        warnings += [f"{tag} ({a.name}): {w}" for w in warns]
+        say(f"{tag}: rendering the gameplay")
+        gameplay = os.path.join(adir, "gameplay.mp4")
+        render_gameplay(sub, a, local[sub.footage_id], gameplay)
+        ps = spec.packshots[str(a.version)]
+        for ratio in spec.ratios:
+            say(f"{tag}: rendering {ratio.replace('x', ':')}")
+            w, h = RATIOS[ratio]
+            png = os.path.join(adir, f"packshot_{ratio}.png")
+            packshot.render_preview(ps, png, w, h, ratio, local.get(ps.get("icon")), local.get(ps.get("bg_image")))
+            ass = None
+            if spec.subtitles != "off" and words:
+                ass = os.path.join(adir, f"subs_{ratio}.ass")
+                with open(ass, "w", encoding="utf-8") as f:
+                    f.write(subtitles.ass_document(words, spec.subtitles, w, h))
+            tmp = os.path.join(adir, f"out_{ratio}.mp4")
+            render_ratio(sub, gameplay, png, os.path.join(adir, "audio.m4a"), ratio, tmp, total, ass)
+            info = qa.probe(tmp)
+            name = naming.file_name(prefix, creative_id, a.version, ratio, int(info.duration_s), spec.lang)
+            final = os.path.join(work, name)
+            os.replace(tmp, final)
+            result = qa.run_checks(name, qa.probe(final), spec.limit_mb)
+            say(f"Uploading {name}")
+            up = drive.upload(final, folder_id)
+            files.append({"name": name, "size": info.size_bytes, "url": up.get("webViewLink"), "version": a.version,
+                          "ratio": ratio, "angle": a.name, "qa_ok": result.ok, "qa_problems": result.problems})
+            os.unlink(final)
+    return {"folder_id": folder_id, "folder_name": folder_name, "prefix": prefix, "creative_id": creative_id,
+            "files": files, "warnings": warnings, "angles": [{"version": a.version, "name": a.name} for a in angs]}
