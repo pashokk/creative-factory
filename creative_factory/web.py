@@ -4,6 +4,7 @@ import datetime
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import threading
 import time
@@ -11,6 +12,7 @@ from dataclasses import MISSING, asdict, fields
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import analysis, angles as angles_mod, elevenlabs, naming, packshot, qa
@@ -268,6 +270,19 @@ def get_job(job_id: str, user: str = Depends(current_user)):
     if not job:
         raise HTTPException(404, "no such job")
     return job
+
+
+@app.get("/api/jobs/{job_id}/files/{file_id}")
+def download_job_file(job_id: str, file_id: str, user: str = Depends(current_user)):
+    """Download one rendered file through the service account; only files a job of this service produced."""
+    job = store.get(job_id)
+    entry = next((f for f in ((job or {}).get("result") or {}).get("files", []) if f.get("id") == file_id), None)
+    if not entry:
+        raise HTTPException(404, "no such file in this job")
+    tmp = tempfile.mkdtemp()
+    path = drive.download(file_id, os.path.join(tmp, entry["name"]))
+    return FileResponse(path, media_type="video/mp4", filename=entry["name"],
+                        background=BackgroundTask(shutil.rmtree, tmp, ignore_errors=True))
 
 
 # -- packshot drafts: preview, edit, undo, approve (the render only takes approved packshots) --------------

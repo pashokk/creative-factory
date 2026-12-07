@@ -416,7 +416,7 @@ def run_angles_job(spec: JobSpec, drive: Drive, registry: Registry, work: str, s
             result = qa.run_checks(name, qa.probe(final), spec.limit_mb)
             say(f"Uploading {name}")
             up = drive.upload(final, folder_id)
-            files.append({"name": name, "size": info.size_bytes, "url": up.get("webViewLink"), "version": a.version,
+            files.append({"name": name, "size": info.size_bytes, "url": up.get("webViewLink"), "id": up.get("id"), "version": a.version,
                           "ratio": ratio, "angle": a.name, "qa_ok": result.ok, "qa_problems": result.problems})
             os.unlink(final)
     return {"folder_id": folder_id, "folder_name": folder_name, "prefix": prefix, "creative_id": creative_id,

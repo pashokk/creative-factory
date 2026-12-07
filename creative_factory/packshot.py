@@ -39,7 +39,7 @@ _MAX = {"title": 40, "tagline": 70, "cta": 20}
 LAYOUT = {
     "9x16": dict(icon=0.17, icon_size=0.46, by="w", title=0.50, tagline=0.57, cta=0.74),
     "4x5": dict(icon=0.10, icon_size=0.30, by="h", title=0.54, tagline=0.63, cta=0.78),
-    "16x9": dict(icon=0.09, icon_size=0.38, by="h", title=0.62, tagline=0.73, cta=0.86),
+    "16x9": dict(icon=0.06, icon_size=0.34, by="h", title=0.55, tagline=0.67, cta=0.86),
 }
 
 
@@ -123,7 +123,7 @@ def render_image(spec: dict, w: int, h: int, ratio: str, icon_path: Optional[str
         font = _fit_font(d, spec["tagline"], int(w * 0.84), int(min(w, h) * 0.058), 24)
         d.text((w / 2, h * L["tagline"]), spec["tagline"], font=font, fill=text, anchor="mm")
     if spec["cta"]:
-        bh = int(min(w, h) * 0.15)
+        bh = int(min(w, h) * (0.12 if w > h else 0.15))
         font = _font(int(bh * 0.44))
         bw = max(int(w * 0.5), int(d.textlength(spec["cta"], font=font)) + bh)
         bw = min(bw, int(w * 0.9))

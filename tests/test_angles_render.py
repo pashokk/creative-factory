@@ -120,6 +120,19 @@ class RenderAngles(unittest.TestCase):
         (f,) = result["files"]
         self.assertTrue(f["qa_ok"], f["qa_problems"])  # a real-length ad passes the QA gate
 
+    def test_old_single_creative_spec_still_renders_through_the_original_path(self):
+        self.enterContext(mock.patch.object(pipeline, "MIN_TOTAL_S", 8))
+        spec = JobSpec(game_folder_id="game", game="Word Cipher", concept="Hidden", footage_id="footage", logo_id="icon",
+                       voice_id="v", trim_len=6, ratios=["9x16"], hook="Hook", music_prompt="soft",
+                       lines=[{"start": 0.3, "text": "Line one."}, {"start": 7, "text": "Play now."}])
+        with mock.patch.object(pipeline, "endcard_frames", wraps=pipeline.endcard_frames) as old_endcard:
+            result, out = self.run_it(spec)
+        old_endcard.assert_called_once()  # the original end card, not the packshot
+        (name,) = os.listdir(out)
+        self.assertIn("_v1_9x16_", name)
+        self.assertNotIn("angles", result)
+        self.assertAlmostEqual(qa.probe(os.path.join(out, name)).duration_s, 11, delta=0.3)
+
 
 if __name__ == "__main__":
     unittest.main()

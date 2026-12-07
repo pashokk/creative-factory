@@ -66,6 +66,24 @@
   th { color: var(--muted); font-weight: 600; font-size: 12px; }
   tr.click { cursor: pointer; } tr.click:hover { background: var(--bg); }
   a { color: var(--accent); }
+  .angles { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0 14px; }
+  .angles .count { display: flex; gap: 4px; align-items: center; margin-right: 12px; }
+  .atab { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; color: var(--muted); font: inherit; cursor: pointer; }
+  .atab[aria-current="true"] { border-color: var(--accent); color: var(--ink); font-weight: 600; }
+  .atab .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); margin-left: 6px; }
+  .atab .dot.ok { background: var(--ok); }
+  .fx { display: grid; grid-template-columns: 110px 70px 70px 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+  .fx .kind { font-weight: 600; font-size: 13px; }
+  .fx input[type=number] { padding: 6px 8px; }
+  .previews { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; margin: 10px 0; }
+  .previews figure { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
+  .previews img { display: block; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); height: 300px; width: auto; margin-bottom: 4px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 12px; }
+  .grid label { margin-top: 0; }
+  .own { color: var(--accent); font-weight: 400; font-size: 12px; cursor: pointer; background: none; border: 0; padding: 0 0 0 6px; font-family: inherit; }
+  input[type=color] { width: 100%; height: 36px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  h3 { font-size: 14px; margin: 16px 0 4px; }
+  .files .ver { font-weight: 700; min-width: 28px; }
   .hidden { display: none !important; }
   .signin { text-align: center; margin-top: 18vh; }
 </style>
@@ -124,11 +142,21 @@
 
     <section class="card" data-step="2">
       <h2>3. Creative</h2>
+      <p class="hint">One ad can have up to three angles: different takes on the same game (different hook, voiceover and cut), delivered as <code>_v1</code>, <code>_v2</code>, <code>_v3</code> in one folder.</p>
+      <div class="angles">
+        <div class="count"><strong style="font-size:13px">Angles</strong>
+          <label style="font-weight:400;margin:0 0 0 6px"><input type="radio" name="angleCount" value="1"> 1</label>
+          <label style="font-weight:400;margin:0 0 0 6px"><input type="radio" name="angleCount" value="2"> 2</label>
+          <label style="font-weight:400;margin:0 0 0 6px"><input type="radio" name="angleCount" value="3" checked> 3</label></div>
+        <div id="angleTabs" class="angles" style="margin:0"></div>
+      </div>
+      <label for="angleName">Angle name (for you; not in the file name)</label>
+      <input type="text" id="angleName" maxlength="40" placeholder="e.g. Brain teaser">
       <div id="aiBox" class="note ok" style="margin-bottom:14px">
-        <div id="aiStatus"><strong>AI suggestion</strong> — it looks at the footage and fills the cut, crop, hook, voiceover and music below. You can edit anything.</div>
+        <div id="aiStatus"><strong>AI suggestion</strong> — it looks at the footage and fills the cut, crop, hook, voiceover and music of the angle you are on. "Suggest all angles" plans a different angle for each tab, not rewordings of one idea. You can edit anything.</div>
         <label for="brief" style="margin-top:8px">What should the ad stress? (optional)</label>
         <input type="text" id="brief" placeholder="e.g. relaxing, for word-game fans; show the hint buttons">
-        <div class="actions"><button class="btn" id="aiRun" type="button">Suggest with AI</button><span id="aiMsg" class="hint" style="margin:0"></span></div>
+        <div class="actions"><button class="btn" id="aiRun" type="button">Suggest with AI</button><button class="btn ghost" id="aiAll" type="button">Suggest all angles</button><span id="aiMsg" class="hint" style="margin:0"></span></div>
         <div id="aiWhy" class="hint" style="margin:8px 0 0"></div>
       </div>
       <div class="row">
@@ -152,15 +180,30 @@
       </div>
       <label for="music">Music prompt (ElevenLabs, leave empty for none)</label>
       <textarea id="music">Light upbeat puzzle-game background music, soft piano and plucked strings, warm and curious, no vocals</textarea>
+      <label>Effects <span class="hint" style="font-weight:400">(optional; seconds on the gameplay, before the packshot)</span></label>
+      <div id="fx"></div>
+      <div class="actions" style="margin-top:6px"><button class="btn ghost" id="fxGlow" type="button">+ Border glow</button><button class="btn ghost" id="fxSign" type="button">+ FAIL sign</button><button class="btn ghost" id="fxTile" type="button">+ Text tile</button></div>
       <label for="subs">Subtitles</label>
       <select id="subs"><option value="pop" selected>Pop — uppercase words, the spoken word highlighted (TikTok style)</option><option value="clean">Clean — sentence captions on a dark box (Instagram style)</option><option value="off">Off</option></select>
       <label>Sizes</label>
       <div class="row" style="gap:20px"><label style="font-weight:400"><input type="checkbox" class="ratio" value="9x16" checked> 9:16</label><label style="font-weight:400"><input type="checkbox" class="ratio" value="4x5" checked> 4:5</label><label style="font-weight:400"><input type="checkbox" class="ratio" value="16x9" checked> 16:9</label></div>
-      <div class="actions"><button class="btn ghost" data-prev>Back</button><button class="btn" data-next>Next: review</button></div>
+      <div class="actions"><button class="btn ghost" data-prev>Back</button><button class="btn" data-next>Next: packshot</button></div>
     </section>
 
     <section class="card" data-step="3">
-      <h2>4. Review and render</h2>
+      <h2>4. Packshot</h2>
+      <p class="hint">The end card of the ad, 5 s after the gameplay. Set the defaults once; every angle inherits them and can change its own. Look at every size, then approve each angle: rendering starts only when all are approved, and any edit clears that angle's approval.</p>
+      <div id="psMsg"></div>
+      <h3>Shared defaults</h3>
+      <div id="psShared"></div>
+      <h3>Per angle</h3>
+      <div id="psTabs" class="angles"></div>
+      <div id="psAngle"></div>
+      <div class="actions"><button class="btn ghost" data-prev>Back</button><button class="btn" data-next>Next: review</button></div>
+    </section>
+
+    <section class="card" data-step="4">
+      <h2>5. Review and render</h2>
       <div id="review"></div>
       <div id="problems"></div>
       <div class="actions"><button class="btn ghost" data-prev>Back</button><button class="btn" id="render">Render and upload to Drive</button></div>
@@ -185,12 +228,12 @@ const api = async (path, opts) => {
   return body;
 };
 const mb = n => (n / 1e6).toFixed(1) + ' MB';
-const state = { step: 0, game: null, assets: [], footage: [], logo: null, bg: null, footageId: null, prefix: null, voices: [], lines: [], job: null };
+const state = { step: 0, game: null, assets: [], footage: [], logo: null, bg: null, footageId: null, prefix: null, voices: [], lines: [], job: null, angles: [], cur: 0, draft: null, draftKey: '', psCur: 0, psNonce: 0, psLoaded: 0 };
 
 function showSignIn() { $('#signin').classList.remove('hidden'); $('#nav').classList.add('hidden'); $('#view-new').classList.add('hidden'); $('#view-jobs').classList.add('hidden'); }
 
 // ---- steps ---------------------------------------------------------------
-const STEPS = ['Game', 'Assets', 'Creative', 'Render'];
+const STEPS = ['Game', 'Assets', 'Creative', 'Packshot', 'Render'];
 function renderSteps() {
   const bar = $('#steps'); bar.replaceChildren();
   STEPS.forEach((name, i) => bar.append(el('button', { className: 'step' + (i < state.step ? ' done' : ''), textContent: `${i + 1}. ${name}`,
@@ -199,7 +242,13 @@ function renderSteps() {
   $$('section[data-step]').forEach(s => s.classList.toggle('hidden', +s.dataset.step !== state.step));
 }
 function canEnter(i) { return i === 0 || (state.game && $('#concept').value.trim()); }
-function go(i) { state.step = i; renderSteps(); if (i === 3) renderReview(); if (i === 2 && state.aiOn && aiFor !== state.footageId) runAi(); window.scrollTo(0, 0); }
+function go(i) {
+  if (state.step === 2) saveForm();
+  state.step = i; renderSteps();
+  if (i === 3) enterPackshot(); if (i === 4) renderReview();
+  if (i === 2 && state.aiOn && aiFor !== state.footageId) runAi();
+  window.scrollTo(0, 0);
+}
 $$('[data-next]').forEach(b => b.onclick = () => {
   if (state.step === 0 && !(state.game && $('#concept').value.trim() && prefixOk())) return alert('Pick a game, give the concept a name, and set the prefix if asked.');
   if (state.step === 1 && !(state.logo && state.footageId)) return alert('Choose a logo and a footage file first.');
@@ -285,9 +334,55 @@ $('#uploadBtn').onclick = async () => {
   $('#uploadBtn').disabled = false;
 };
 
-// ---- creative ------------------------------------------------------------
+// ---- creative: angles ----------------------------------------------------
+const DEFAULT_MUSIC = 'Light upbeat puzzle-game background music, soft piano and plucked strings, warm and curious, no vocals';
+const cur = () => state.angles[state.cur];
 const total = () => (+$('#trimLen').value || 0) + 5;
 function updateTotal() { const t = total(), ok = t >= 30 && t <= 58; $('#total').textContent = `${t.toFixed(1)} s ${ok ? '' : '(must be 30–58 s)'}`; $('#total').style.color = ok ? '' : 'var(--bad)'; }
+function spreadLines(lines, t) {
+  const n = lines.length;
+  lines.forEach((l, i) => { l.start = n === 1 ? 0.3 : +(i === 0 ? 0.3 : i === n - 1 ? t - 4.5 : 0.3 + (t - 4.8) * i / (n - 1)).toFixed(1); });
+}
+function newAngle(n, from) {
+  const lines = [{ start: 0, text: '' }, { start: 0, text: '' }, { start: 0, text: '' }];
+  const trim = from?.trim_len ?? 40; spreadLines(lines, trim + 5);
+  return { name: `Angle ${n}`, hook: '', lines, voice_id: from?.voice_id || '', music_prompt: from?.music_prompt ?? DEFAULT_MUSIC,
+    trim_start: from?.trim_start ?? 0, trim_len: trim, crop_top_pct: from?.crop_top_pct ?? 4, crop_bottom_pct: from?.crop_bottom_pct ?? 0, effects: [], why: '' };
+}
+function loadForm() {
+  const a = cur(); if (!a) return;
+  $('#angleName').value = a.name; $('#trimStart').value = a.trim_start; $('#trimLen').value = a.trim_len;
+  $('#cropTop').value = a.crop_top_pct; $('#cropBottom').value = a.crop_bottom_pct; $('#hook').value = a.hook;
+  $('#music').value = a.music_prompt; if (a.voice_id) $('#voice').value = a.voice_id;
+  $('#aiWhy').textContent = a.why || '';
+  state.lines = a.lines; renderLines(); renderFx(); updateTotal();
+}
+function saveForm() {
+  const a = cur(); if (!a || !$('#angleName')) return;
+  a.name = $('#angleName').value.trim() || `Angle ${state.cur + 1}`; a.trim_start = +$('#trimStart').value; a.trim_len = +$('#trimLen').value;
+  a.crop_top_pct = +$('#cropTop').value; a.crop_bottom_pct = +$('#cropBottom').value; a.hook = $('#hook').value;
+  a.music_prompt = $('#music').value; a.voice_id = $('#voice').value || a.voice_id; a.lines = state.lines;
+}
+function renderAngleTabs() {
+  const box = $('#angleTabs'); box.replaceChildren();
+  state.angles.forEach((a, i) => box.append(el('button', { className: 'atab', type: 'button', textContent: `_v${i + 1}  ${a.name}`,
+    onclick: () => { saveForm(); state.cur = i; loadForm(); renderAngleTabs(); } })));
+  box.children[state.cur].setAttribute('aria-current', 'true');
+  $$('input[name=angleCount]').forEach(r => r.checked = +r.value === state.angles.length);
+}
+function setAngleCount(n) {
+  saveForm();
+  if (n < state.angles.length) {
+    const filled = state.angles.slice(n).some(a => a.hook.trim() || a.lines.some(l => l.text.trim()));
+    if (filled && !confirm(`Remove angle${state.angles.length - n > 1 ? 's' : ''} ${state.angles.slice(n).map((a, i) => '_v' + (n + i + 1)).join(', ')} and what you wrote there?`)) return renderAngleTabs();
+    state.angles.length = n;
+  }
+  while (state.angles.length < n) state.angles.push(newAngle(state.angles.length + 1, state.angles[0]));
+  state.cur = Math.min(state.cur, n - 1); renderAngleTabs(); loadForm();
+}
+$$('input[name=angleCount]').forEach(r => r.onchange = () => setAngleCount(+r.value));
+
+// ---- creative: voiceover lines, effects -------------------------------------------
 function lineRow(line, i) {
   const start = el('input', { type: 'number', min: 0, step: 0.5, value: line.start, title: 'Start second', oninput: e => { state.lines[i].start = +e.target.value; } });
   const text = el('textarea', { value: line.text, placeholder: i === 0 ? "Think you're good at word puzzles? …" : 'Next line…', oninput: e => { state.lines[i].text = e.target.value; } });
@@ -295,66 +390,185 @@ function lineRow(line, i) {
   return el('div', { className: 'vo' }, start, text, del);
 }
 function renderLines() { const box = $('#vo'); box.replaceChildren(...state.lines.map(lineRow)); }
-function spread() {
-  const n = state.lines.length, t = total();
-  state.lines.forEach((l, i) => { l.start = n === 1 ? 0.3 : +(i === 0 ? 0.3 : i === n - 1 ? t - 4.5 : 0.3 + (t - 4.8) * i / (n - 1)).toFixed(1); });
-  renderLines();
-}
+function spread() { spreadLines(state.lines, total()); renderLines(); }
 $('#addLine').onclick = () => { state.lines.push({ start: 0, text: '' }); spread(); };
 $('#spread').onclick = spread;
 ['trimLen'].forEach(id => $('#' + id).oninput = updateTotal);
+const FX_NAMES = { border_glow: 'Border glow', sign: 'FAIL sign', text_tile: 'Text tile' };
+function fxRow(e, i) {
+  const num = (key, title) => el('input', { type: 'number', min: 0, step: 0.1, value: e[key], title, oninput: ev => { e[key] = +ev.target.value; } });
+  const extra = e.type === 'border_glow' ? el('span', { className: 'hint', style: 'margin:0', textContent: 'soft red screen border' })
+    : el('input', { type: 'text', maxLength: e.type === 'sign' ? 12 : 60, value: e.text || '', placeholder: e.type === 'sign' ? 'FAIL' : 'On-screen text', oninput: ev => { e.text = ev.target.value; } });
+  return el('div', { className: 'fx' }, el('span', { className: 'kind', textContent: FX_NAMES[e.type] }), num('start', 'Start second'), num('end', 'End second'), extra,
+    el('button', { className: 'btn ghost', type: 'button', textContent: '✕', title: 'Remove effect', onclick: () => { cur().effects.splice(i, 1); renderFx(); } }));
+}
+function renderFx() {
+  const fx = cur()?.effects || [];
+  $('#fx').replaceChildren(...(fx.length ? fx.map(fxRow) : [el('p', { className: 'hint', textContent: 'None. Start and end are seconds of the gameplay (0 to its length).' })]));
+}
+function addFx(type) {
+  const len = +$('#trimLen').value || 40, start = Math.min(3, Math.max(0, len - 3));
+  cur().effects.push({ type, start, end: Math.min(+(start + 2).toFixed(1), len), ...(type === 'sign' ? { text: 'FAIL' } : type === 'text_tile' ? { text: 'Can you solve it?' } : {}) });
+  renderFx();
+}
+$('#fxGlow').onclick = () => addFx('border_glow'); $('#fxSign').onclick = () => addFx('sign'); $('#fxTile').onclick = () => addFx('text_tile');
 async function loadVoices() {
   try {
     state.voices = await api('/api/voices');
     const sel = $('#voice'); sel.replaceChildren(...state.voices.map(v => el('option', { value: v.id, textContent: v.name })));
     const pref = state.voices.find(v => v.name.startsWith('Jessica')); if (pref) sel.value = pref.id;
+    state.angles.forEach(a => { if (!a.voice_id) a.voice_id = sel.value; }); loadForm();
   } catch (e) { $('#voice').replaceChildren(el('option', { textContent: 'Could not load voices: ' + e.message })); }
 }
 
 // ---- AI suggestion ----------------------------------------------------------------
 let aiFor = null;
-async function runAi() {
+const filled = a => a.hook.trim() || a.lines.some(l => l.text.trim());
+function applySuggestion(a, r) {
+  a.trim_start = r.trim_start; a.trim_len = r.trim_len; a.crop_top_pct = r.crop_top_pct; a.crop_bottom_pct = r.crop_bottom_pct;
+  a.hook = r.hook; a.music_prompt = r.music_prompt || a.music_prompt; if (r.lines.length) a.lines = r.lines; a.why = r.rationale || '';
+  a.effects = a.effects.filter(e => e.end <= a.trim_len);
+}
+async function runAi(every = false) {
   if (!state.game || !state.footageId) return;
-  $('#aiRun').disabled = true; $('#aiBox').className = 'note ok'; $('#aiMsg').textContent = 'Looking at the footage… about a minute.'; $('#aiWhy').textContent = '';
+  saveForm();
+  if (every && state.angles.some(filled) && !confirm('Replace the hook, voiceover, cut and music of every angle with new suggestions?')) return;
+  $('#aiRun').disabled = $('#aiAll').disabled = true; $('#aiBox').className = 'note ok';
+  $('#aiMsg').textContent = every ? `Planning ${state.angles.length} angles… about a minute each.` : 'Looking at the footage… about a minute.'; $('#aiWhy').textContent = '';
   try {
+    const others = state.angles.map((a, i) => ({ n: i + 1, hook: a.hook, lines: a.lines.map(l => l.text).filter(Boolean) })).filter((o, i) => i !== state.cur && (o.hook || o.lines.length));
     const { id } = await api('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ game: state.game.name, footage_id: state.footageId, brief: $('#brief').value, lang: $('#lang').value }) });
+      body: JSON.stringify({ game: state.game.name, footage_id: state.footageId, brief: $('#brief').value, lang: $('#lang').value,
+        total: state.angles.length, index: state.cur + 1, others, every }) });
     for (;;) {
       await new Promise(r => setTimeout(r, 2500));
       const t = await api('/api/analyze/' + id);
-      if (t.status === 'running') continue;
+      if (t.status === 'running') { if (t.of) $('#aiMsg').textContent = `Planning angle ${t.done + 1} of ${t.of}…`; continue; }
       if (t.status === 'failed') throw new Error(t.error);
-      const r = t.result;
-      $('#trimStart').value = r.trim_start; $('#trimLen').value = r.trim_len; $('#cropTop').value = r.crop_top_pct;
-      $('#cropBottom').value = r.crop_bottom_pct; $('#hook').value = r.hook; $('#music').value = r.music_prompt || $('#music').value;
-      state.lines = r.lines.length ? r.lines : state.lines; renderLines(); updateTotal();
-      $('#aiMsg').textContent = 'Filled in below. Check it and edit what you like.'; $('#aiWhy').textContent = r.rationale;
+      if (every) t.results.forEach((r, i) => applySuggestion(state.angles[i], r)); else applySuggestion(cur(), t.result);
+      loadForm();
+      $('#aiMsg').textContent = every ? 'Filled in every angle. Check each tab and edit what you like.' : 'Filled in below. Check it and edit what you like.';
       aiFor = state.footageId; break;
     }
   } catch (e) { $('#aiBox').className = 'note bad'; $('#aiMsg').textContent = ''; $('#aiWhy').textContent = 'AI suggestion failed: ' + e.message + ' You can fill the fields by hand.'; }
-  $('#aiRun').disabled = false;
+  $('#aiRun').disabled = $('#aiAll').disabled = false;
 }
-$('#aiRun').onclick = runAi;
+$('#aiRun').onclick = () => runAi(false);
+$('#aiAll').onclick = () => runAi(true);
+
+// ---- packshot ------------------------------------------------------------------------
+const ratios = () => $$('.ratio').filter(c => c.checked).map(c => c.value);
+const ratioLabel = r => r.replace('x', ':');
+const PS_TEXT = [['title', 'Title'], ['tagline', 'Tagline'], ['cta', 'Button text']];
+const PS_COLOR = [['cta_color', 'Button color'], ['background', 'Background color'], ['text_color', 'Text color']];
+function psNote(kind, text) { $('#psMsg').replaceChildren(text ? el('div', { className: 'note ' + kind, textContent: text }) : ''); }
+async function enterPackshot() {
+  saveForm(); psNote('', '');
+  const rs = ratios(), n = state.angles.length;
+  if (!rs.length) { psNote('bad', 'Choose at least one size on the creative step.'); return; }
+  try {
+    const assets = `${state.logo || ''}|${state.bg || ''}`;
+    if (!state.draft) {
+      const title = state.game.name.replace(/\s*\(.*\)$/, '');
+      state.draft = await api('/api/drafts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        game: state.game.name, ratios: rs, angle_count: n,
+        shared: { title, icon: state.logo || null, bg_image: state.bg || null, ...(state.bg ? { text_color: '#12284f' } : {}) } }) });
+      state.draftKey = assets;
+    } else {
+      if (n !== state.draft.angle_count || rs.join() !== state.draft.ratios.join())
+        state.draft = await api(`/api/drafts/${state.draft.id}/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ angle_count: n, ratios: rs }) });
+      if (assets !== state.draftKey) { state.draftKey = assets; await psPost(0, { icon: state.logo || null, bg_image: state.bg || null }, true); }
+    }
+    state.psCur = Math.min(state.psCur, n - 1); renderPackshot();
+  } catch (e) { psNote('bad', e.message); }
+}
+async function psPost(version, changes, quiet) {
+  try {
+    state.draft = await api(`/api/drafts/${state.draft.id}/packshots/${version}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes }) });
+    psNote('', ''); if (!quiet) renderPackshot();
+  } catch (e) { psNote('bad', e.message); renderPackshot(); }
+}
+function psField(version, key, label, spec, own, kind) {
+  const send = v => psPost(version, { [key]: v });
+  const input = kind === 'color' ? el('input', { type: 'color', value: spec[key], onchange: e => send(e.target.value) })
+    : el('input', { type: 'text', value: spec[key], maxLength: { title: 40, tagline: 70, cta: 20 }[key], onchange: e => send(e.target.value) });
+  const lab = el('label', { textContent: label });
+  if (own) lab.append(el('button', { className: 'own', type: 'button', textContent: 'own · use shared', onclick: () => send(null) }));
+  return el('div', {}, lab, input);
+}
+function psImagePicks(version, spec, own) {
+  const pick = (key, label, items, none) => {
+    const sel = el('select', { onchange: e => psPost(version, { [key]: e.target.value || null }) }, el('option', { value: '', textContent: none }),
+      ...items.map(a => el('option', { value: a.id, textContent: a.name.replace(/^(logo|endcard_bg)__/, '') })));
+    sel.value = spec[key] || '';
+    const lab = el('label', { textContent: label });
+    if (own[key] !== undefined) lab.append(el('button', { className: 'own', type: 'button', textContent: 'own · use shared', onclick: () => psPost(version, { [key]: null }) }));
+    return el('div', {}, lab, sel);
+  };
+  return [pick('icon', 'Game icon', state.assets.filter(a => a.mime.startsWith('image/')), 'None'),
+    pick('bg_image', 'Background image', state.assets.filter(a => a.role === 'endcard_bg'), 'None (use the background color)')];
+}
+function renderPackshot() {
+  const d = state.draft; if (!d) return;
+  $('#psShared').replaceChildren(el('div', { className: 'grid' },
+    ...PS_TEXT.map(([k, l]) => psField(0, k, l, d.shared, false)), ...PS_COLOR.map(([k, l]) => psField(0, k, l, d.shared, false, 'color')), ...psImagePicks(0, d.shared, {})));
+  const tabs = $('#psTabs'); tabs.replaceChildren();
+  d.angles.forEach((a, i) => tabs.append(el('button', { className: 'atab', type: 'button', onclick: () => { state.psCur = i; renderPackshot(); } },
+    `_v${i + 1}  ${state.angles[i]?.name || ''}`, el('span', { className: 'dot' + (a.approved ? ' ok' : ''), title: a.approved ? 'approved' : 'not approved' }))));
+  tabs.children[state.psCur].setAttribute('aria-current', 'true');
+  const a = d.angles[state.psCur], v = a.version, own = a.overrides;
+  state.psNonce++; state.psLoaded = 0;
+  const approve = el('button', { className: 'btn', type: 'button', textContent: a.approved ? 'Approved ✓' : 'Approve this packshot', disabled: true,
+    onclick: async () => { try { state.draft = await api(`/api/drafts/${d.id}/approve/${v}`, { method: 'POST' }); psNote('', ''); renderPackshot(); } catch (e) { psNote('bad', e.message); } } });
+  const previews = el('div', { className: 'previews' }, ...d.ratios.map(r => {
+    const img = el('img', { alt: `Packshot ${ratioLabel(r)}`, src: `/api/drafts/${d.id}/preview/${v}/${r}.png?n=${state.psNonce}`,
+      onload: () => { if (++state.psLoaded === d.ratios.length && !a.approved) approve.disabled = false; },
+      onerror: () => psNote('bad', `Could not draw the ${ratioLabel(r)} preview.`) });
+    return el('figure', {}, img, ratioLabel(r));
+  }));
+  if (a.approved) approve.disabled = true;
+  const undo = el('button', { className: 'btn ghost', type: 'button', textContent: 'Undo last edit', disabled: !a.can_undo,
+    onclick: async () => { try { state.draft = await api(`/api/drafts/${d.id}/packshots/${v}/undo`, { method: 'POST' }); renderPackshot(); } catch (e) { psNote('bad', e.message); } } });
+  $('#psAngle').replaceChildren(
+    el('p', { className: 'hint', textContent: `Angle _v${v}. Fields keep the shared value until you change them here; "own · use shared" goes back.` }),
+    el('div', { className: 'grid' }, ...PS_TEXT.map(([k, l]) => psField(v, k, l, a.spec, k in own)), ...PS_COLOR.map(([k, l]) => psField(v, k, l, a.spec, k in own, 'color')), ...psImagePicks(v, a.spec, own)),
+    previews, el('div', { className: 'actions' }, undo, approve, el('span', { className: 'pill ' + (a.approved ? 'ok' : 'warn'), textContent: a.approved ? 'approved' : 'not approved' })));
+}
 
 // ---- review and render -----------------------------------------------------
+function cleanFx(list, len) {
+  return list.map(e => ({ ...e, ...(e.type === 'sign' ? { text: (e.text || '').trim() || 'FAIL' } : {}), end: Math.min(+e.end, len) }))
+    .filter(e => e.type !== 'text_tile' || (e.text || '').trim());
+}
+function angleSpec(a) {
+  return { name: a.name, hook: a.hook, lines: a.lines.filter(l => l.text.trim()), voice_id: a.voice_id, music_prompt: (a.music_prompt || '').trim(),
+    trim_start: a.trim_start, trim_len: a.trim_len, crop_top_pct: a.crop_top_pct, crop_bottom_pct: a.crop_bottom_pct, effects: cleanFx(a.effects, a.trim_len) };
+}
 function currentSpec() {
+  const first = angleSpec(state.angles[0]);
   return {
     game_folder_id: state.game?.id, game: state.game?.name, concept: $('#concept').value.trim(),
     footage_id: state.footageId, logo_id: state.logo, endcard_bg_id: state.bg || null,
     manual_prefix: state.manual || null, lang: $('#lang').value.toUpperCase(),
-    trim_start: +$('#trimStart').value, trim_len: +$('#trimLen').value,
-    crop_top_pct: +$('#cropTop').value, crop_bottom_pct: +$('#cropBottom').value,
-    hook: $('#hook').value, lines: state.lines.filter(l => l.text.trim()), voice_id: $('#voice').value,
-    music_prompt: $('#music').value.trim(), subtitles: $('#subs').value, ratios: $$('.ratio').filter(c => c.checked).map(c => c.value),
+    trim_start: first.trim_start, trim_len: first.trim_len, crop_top_pct: first.crop_top_pct, crop_bottom_pct: first.crop_bottom_pct,
+    hook: first.hook, lines: first.lines, voice_id: first.voice_id, music_prompt: first.music_prompt,
+    subtitles: $('#subs').value, ratios: ratios(),
+    angle_count: state.angles.length, angles: state.angles.map(angleSpec), draft_id: state.draft?.id,
   };
 }
-function renderReview() {
+async function renderReview() {
+  saveForm(); $('#problems').replaceChildren();
+  $('#render').disabled = true;
+  await enterPackshot();
   const s = currentSpec(), name = id => [...state.assets, ...state.footage].find(a => a.id === id)?.name.replace(/^(logo|endcard_bg)__/, '') || '—';
-  const rows = [['Game', s.game], ['Next id', state.prefix?.next_id], ['Concept', s.concept], ['Footage', `${name(s.footage_id)} (${s.trim_start}s + ${s.trim_len}s)`],
-    ['Logo', name(s.logo_id)], ['End card background', s.endcard_bg_id ? name(s.endcard_bg_id) : 'plain gradient'], ['Voice lines', s.lines.length],
-    ['Music', s.music_prompt ? 'ElevenLabs music' : 'none'], ['Subtitles', s.subtitles], ['Sizes', s.ratios.join(', ')], ['Total length', `${(s.trim_len + 5).toFixed(1)} s`]];
+  const rows = [['Game', s.game], ['Next id', state.prefix?.next_id], ['Concept', s.concept], ['Footage', name(s.footage_id)], ['Logo', name(s.logo_id)],
+    ['Language / subtitles', `${s.lang} · ${s.subtitles}`], ['Sizes', s.ratios.join(', ')]];
+  s.angles.forEach((a, i) => rows.push([`_v${i + 1} ${a.name}`, `${a.trim_start}s + ${a.trim_len}s = ${(a.trim_len + 5).toFixed(1)} s total · ${a.lines.length} voice lines · ${a.music_prompt ? 'music' : 'no music'} · ${a.effects.length} effects · hook: ${a.hook.trim() || '—'}`]));
+  const pend = state.draft ? state.draft.angles.filter(a => !a.approved).map(a => '_v' + a.version) : [];
+  rows.push(['Packshots', pend.length ? `not approved: ${pend.join(', ')}` : 'all approved']);
   $('#review').replaceChildren(el('table', {}, ...rows.map(([k, v]) => el('tr', {}, el('th', { textContent: k }), el('td', { textContent: String(v) })))));
-  $('#problems').replaceChildren();
+  if (pend.length) $('#problems').append(el('div', { className: 'note warn', textContent: `Rendering is blocked until the packshot of ${pend.join(', ')} is approved. Go back one step, look at the previews and approve.` }));
+  $('#render').disabled = pend.length > 0;
 }
 $('#render').onclick = async () => {
   $('#render').disabled = true; $('#problems').replaceChildren();
@@ -374,10 +588,13 @@ function renderJob(job, target) {
     const r = job.result;
     box.append(el('div', { className: 'note ok' }, `Saved to Drive as ${r.folder_name} · `, el('a', { href: `https://drive.google.com/drive/folders/${r.folder_id}`, target: '_blank', rel: 'noopener', textContent: 'Open the folder in Drive' })));
     r.warnings.forEach(w => box.append(el('div', { className: 'note warn', textContent: w })));
+    const qa = f => el('span', { className: 'pill ' + (f.qa_ok ? 'ok' : 'bad'), textContent: f.qa_ok ? 'QA passed' : 'QA: ' + f.qa_problems.join('; ') });
+    const links = f => f.id ? [el('a', { href: `/api/jobs/${job.id}/files/${f.id}`, textContent: 'Download' }), el('a', { href: f.url, target: '_blank', rel: 'noopener', textContent: 'Drive' })] : [];
     box.append(el('ul', { className: 'files' }, ...r.files.map(f => el('li', {},
+      ...(f.version ? [el('span', { className: 'ver', textContent: '_v' + f.version, title: f.angle })] : []),
       el('span', { className: 'name', textContent: f.name }),
-      el('span', { className: 'meta', textContent: mb(f.size) }),
-      el('span', { className: 'pill ' + (f.qa_ok ? 'ok' : 'bad'), textContent: f.qa_ok ? 'QA passed' : 'QA: ' + f.qa_problems.join('; ') })))));
+      el('span', { className: 'meta', textContent: mb(f.size) }), qa(f), ...links(f)))));
+    if (r.files.some(f => !f.qa_ok)) box.append(el('div', { className: 'note bad', textContent: 'At least one file failed the QA gate; do not publish those.' }));
   }
   target.replaceChildren(box); log.scrollTop = log.scrollHeight;
 }
@@ -389,9 +606,9 @@ function watch(id, target) {
 }
 async function loadJobs() {
   const jobs = await api('/api/jobs');
-  const t = el('table', {}, el('tr', {}, ...['When', 'Game', 'Concept', 'By', 'Status'].map(h => el('th', { textContent: h }))),
+  const t = el('table', {}, el('tr', {}, ...['When', 'Game', 'Concept', 'Angles', 'By', 'Status'].map(h => el('th', { textContent: h }))),
     ...jobs.map(j => { const tr = el('tr', { className: 'click', onclick: () => watch(j.id, $('#jobDetail')) },
-      el('td', { textContent: new Date(j.created * 1000).toLocaleString() }), el('td', { textContent: j.game }), el('td', { textContent: j.concept }), el('td', { textContent: j.user.split('@')[0] }), el('td', {}, pill(j.status))); return tr; }));
+      el('td', { textContent: new Date(j.created * 1000).toLocaleString() }), el('td', { textContent: j.game }), el('td', { textContent: j.concept }), el('td', { textContent: j.angles || 1 }), el('td', { textContent: j.user.split('@')[0] }), el('td', {}, pill(j.status))); return tr; }));
   $('#jobsTable').replaceChildren(jobs.length ? t : el('p', { className: 'hint', textContent: 'No jobs yet.' }));
 }
 function view(name) {
@@ -406,7 +623,7 @@ $$('.tab').forEach(t => t.onclick = () => view(t.dataset.view));
   try {
     const me = await fetch('/api/me'); if (me.status === 401) return showSignIn();
     $('#who').textContent = (await me.json()).user; $('#nav').classList.remove('hidden');
-    state.lines = [{ start: 0.3, text: '' }, { start: 0, text: '' }, { start: 0, text: '' }]; updateTotal(); spread();
+    state.angles = [newAngle(1)]; state.angles.push(newAngle(2, state.angles[0]), newAngle(3, state.angles[0])); renderAngleTabs(); loadForm();
     renderSteps(); view('new');
     const cfg = await api('/api/config'); state.aiOn = cfg.ai;
     if (!cfg.ai) { $('#aiRun').disabled = true; $('#aiMsg').textContent = 'AI suggestions are switched off on this server (no AI provider configured). Fill the fields by hand.'; }

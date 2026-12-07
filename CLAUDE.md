@@ -17,6 +17,12 @@ Read first:
 - Python; the core modules stay standard-library only, the web app uses FastAPI, Pillow and cryptography (`requirements.txt`). `ffmpeg`/`ffprobe` for media.
 - Hosting: Coolify (Dockerfile in the repo), Google sign-in for @appodeal.com, all storage in Google Drive.
 
+## Angles and packshot (branch claude/angles-packshot)
+- One ad = 1-3 angles (default 3, `angle_count`), files `_v1.._v3` in one folder with one id. Each angle: name, hook, voice lines, voice, music prompt, cut, crop, effects, optional packshot overrides (`angles.py`, data in `JobSpec.angles`). A spec without `angles` is the old single creative = angle 1 (old end card, unchanged path), so stored jobs still open and render.
+- Packshot step between Creative and Render: shared defaults plus per-angle overrides, preview per ratio, undo, approve (`packshot.py`, `draft.py`, `/api/drafts/...`). Render is refused unless every angle's packshot is approved (checked in `draft.final_specs`, not only in the UI). The packshot is 5 s, so total length is still gameplay + 5 s.
+- The upload `creative-factory-main.zip` (a standalone package) is source material only; its ideas were adapted into the files above, nothing of the app was overwritten. Details: `NOTES-angles.md`.
+- Open decisions are listed in the final report of that branch (default angle count in the API, audio ducking, voice per angle).
+
 ## Credentials (never print, log or commit them)
 - ElevenLabs: host-scoped network secret for `api.elevenlabs.io`, header `xi-api-key`, no prefix. Code calls the API without a key; the proxy adds it.
 - Google Drive: environment variable `GOOGLE_SERVICE_ACCOUNT_B64` holds the service account key JSON, base64-encoded on one line (decode it in code; dotenv cannot hold the multi-line JSON). Service account in project appodeal-395422, Appodeal Accelerator. Environment variables are visible to anyone using the environment, so keep the key's reach small: it can only see Drive folders shared with the service account. The Google APIs are reachable from the container; `drive.google.com` is not, so use the Drive API v3 with the service account. The Drive MCP tool refuses files over 10 MB.
