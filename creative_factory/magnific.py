@@ -1,0 +1,176 @@
+"""Kling intro generation. Only a confirmed quote can submit a paid request."""
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from . import qa
+
+ENDPOINT = "/videos/generate/kling-30"
+LOCK = threading.Lock()
+
+
+def enabled(user):
+    allowed = {x.strip().lower() for x in os.getenv("MAGNIFIC_USERS", "").split(",") if x.strip()}
+    return bool(os.getenv("MAGNIFIC_API_KEY")) and (not allowed or user.lower() in allowed)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def request(path, body=None):
+    req = urllib.request.Request("https://api.magnific.com/v2" + path,
+                                 data=json.dumps(body).encode() if body else None,
+                                 headers={"Content-Type": "application/json",
+                                          "x-magnific-api-key": os.environ["MAGNIFIC_API_KEY"]})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=25) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as e:
+        raise HTTPException(502, f"Magnific returned {e.code}. Check API permissions, balance and model access.") from None
+    except (OSError, ValueError):
+        raise HTTPException(502, "Magnific did not return a valid response.") from None
+
+
+def price(payload):
+    result = request(ENDPOINT + "?dry_run=true", payload)
+    credits = result.get("meta", {}).get("credits")
+    if type(credits) not in (float, int) or not 0 <= credits <= 100000:
+        raise HTTPException(502, "No confirmed price from Magnific. No generation submitted.")
+    return credits
+
+
+def download(url, dest):
+    # Only accept provider-owned HTTPS media URLs returned by the status endpoint.
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or not (parsed.hostname or "").endswith((".cdnpk.net", ".magnific.com", ".freepik.com")):
+        raise ValueError("Unexpected media URL")
+    with urllib.request.build_opener(NoRedirect).open(url, timeout=45) as src, dest.open("wb") as dst:
+        while chunk := src.read(1024 * 1024):
+            if dst.tell() + len(chunk) > 80_000_000:
+                raise ValueError("Intro exceeds 80 MB")
+            dst.write(chunk)
+    info = qa.probe(str(dest))
+    if not 3.99 <= info.duration_s <= 4.5 or info.width * 16 != info.height * 9:
+        raise ValueError("Expected a four-second portrait clip")
+
+
+class Intros:
+    def __init__(self, root):
+        self.root = Path(root) / "intros"
+
+    @contextmanager
+    def db(self):
+        self.root.mkdir(exist_ok=True, parents=True)
+        with closing(sqlite3.connect(self.root / "jobs.sqlite", timeout=10)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("""CREATE TABLE IF NOT EXISTS clips (
+                id TEXT PRIMARY KEY, owner TEXT, game TEXT, payload TEXT, credits REAL,
+                created REAL, status TEXT, remote TEXT, drive_id TEXT)""")
+            yield db
+
+    def quote(self, user, game, prompt, resolution):
+        if resolution not in ("720p", "1080p") or not 1 <= len(prompt.strip()) <= 2400:
+            raise HTTPException(400, "Choose 720p or 1080p and enter up to 2400 characters.")
+        payload = dict(prompt=prompt.strip(), resolution=resolution, duration=4,
+                       aspect_ratio="9:16", with_sound_effects=False)
+        credits = price(payload)
+        key = secrets.token_hex(16)
+        # Remove stale local previews on later use. Drive copies are never purged here.
+        with LOCK, self.db() as db:
+            cutoff = time.time() - 3*86400
+            for stale in db.execute("SELECT id FROM clips WHERE status='ready' AND created < ?", (cutoff,)):
+                self.path(stale).unlink(missing_ok=True)
+            db.execute("UPDATE clips SET status='expired' WHERE status='ready' AND created < ?", (cutoff,))
+            db.execute("DELETE FROM clips WHERE status='quoted' AND created < ?", (time.time()-600,))
+            db.execute("INSERT INTO clips VALUES(?,?,?,?,?,?,'quoted',NULL,NULL)",
+                       (key, user, game, json.dumps(payload), credits, time.time()))
+        return dict(id=key, credits=credits)
+
+    def get(self, user, key):
+        with self.db() as db:
+            row = db.execute("SELECT * FROM clips WHERE id=? AND owner=?", (key, user)).fetchone()
+        if not row:
+            raise HTTPException(404, "Intro not found")
+        if row["status"] == "submitting" and time.time() - row["created"] > 600:
+            return dict(row, status="unknown")
+        return dict(row)
+
+    def update(self, key, status, remote=None, drive_id=None):
+        with self.db() as db:
+            db.execute("UPDATE clips SET status=?, remote=coalesce(?, remote), drive_id=coalesce(?, drive_id) WHERE id=?",
+                       (status, remote, drive_id, key))
+
+    def submit(self, user, key):
+        row = self.get(user, key)
+        if row["status"] != "quoted":
+            return self.summary(row)
+        payload = json.loads(row["payload"])
+        if time.time()-row["created"] > 300 or price(payload) != row["credits"]:
+            raise HTTPException(409, "Price changed or expired. Get a new quote.")
+        # Commit this claim before the outbound POST. Never retry an ambiguous charge.
+        with self.db() as db:
+            changed = db.execute("UPDATE clips SET status='submitting' WHERE id=? AND status='quoted'", (key,))
+            if not changed.rowcount:
+                raise HTTPException(409, "Already submitted. Check status.")
+        try:
+            remote = request(ENDPOINT, payload)["data"][0]["creation_id"]
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", remote):
+                raise ValueError
+            self.update(key, "processing", remote=remote)
+        except Exception:
+            self.update(key, "unknown")
+            raise HTTPException(502, "Submission uncertain. Check Magnific history before spending again.") from None
+        return self.summary(self.get(user, key))
+
+    @staticmethod
+    def summary(row):
+        return {k: row[k] for k in ("id", "status", "drive_id", "game")}
+
+    def path(self, row):
+        return self.root / (row["id"] + ".mp4")
+
+    def poll(self, user, key):
+        row = self.get(user, key)
+        if row["status"] != "processing":
+            return self.summary(row)
+        data = request("/creations/" + row["remote"])["data"]
+        with LOCK:
+            row = self.get(user, key)
+            if row["status"] == "processing":
+                if data["status"] in ("failed", "cancelled", "canceled", "rejected"):
+                    self.update(key, "failed")
+                elif data["status"] == "completed":
+                    path = self.path(row)
+                    try:
+                        download(data["url"], path)
+                    except Exception:
+                        path.unlink(missing_ok=True)
+                        raise HTTPException(502, "Could not verify the finished video. Check status again or open Magnific history.") from None
+                    self.update(key, "ready")
+        return self.summary(self.get(user, key))
+
+    def approve(self, user, key, upload):
+        with LOCK:
+            row = self.get(user, key)
+            if row["status"] == "saved":
+                return self.summary(row)
+            if row["status"] != "ready":
+                raise HTTPException(409, "Preview the finished clip first.")
+            path = self.path(row)
+            file_id = upload(row["game"], str(path), "AI-intro-" + key[:12] + ".mp4")
+            self.update(key, "saved", drive_id=file_id)
+            path.unlink(missing_ok=True)
+        return self.summary(self.get(user, key))

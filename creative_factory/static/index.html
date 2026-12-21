@@ -99,6 +99,12 @@
   #changes ul { padding-left: 19px; margin-bottom: 0; }
   #changes li { margin-top: 10px; line-height: 1.5; }
   #changes li::marker { color: var(--accent); }
+  #studio { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 12px 0; }
+  #studio summary { font-weight: 600; cursor: pointer; }
+  #studio p { margin: 10px 0; }
+  #studio .actions { flex-wrap: wrap; justify-content: flex-start; }
+  #studio [hidden] { display: none; }
+  #clipPlayer { width: min(100%, 245px); border-radius: 10px; background: black; }
 </style>
 </head>
 <body>
@@ -107,13 +113,17 @@
   <nav id="nav" class="hidden">
     <button class="tab" data-view="new" aria-current="true">New creative</button>
     <button class="tab" data-view="jobs">Jobs</button>
-    <button class="tab" id="openChanges" aria-haspopup="dialog" aria-controls="changes">Changelog <span>v2.0</span></button>
+    <button class="tab" id="openChanges" aria-haspopup="dialog" aria-controls="changes">Changelog <span>v2.1</span></button>
   </nav>
   <span class="who" id="who"></span>
 </header>
 <dialog id="changes" aria-labelledby="changesTitle">
   <h2><span id="changesTitle">Changelog</span><button class="tab" id="closeChanges" autofocus>Close</button></h2>
   <!-- Add new releases first and update the version beside Changelog in the header. -->
+  <h3>v2.1 · AI video intros</h3>
+  <time datetime="2026-12-22">22 December 2026</time>
+  <ul><li>Generate a four-second Kling clip from an angle idea when Magnific is enabled. Check the cost, preview the take and save it to Drive for reuse.</li>
+  <li>Add a voiceover line during the intro. Gameplay narration follows without overlap.</li></ul>
   <h3>v2.0 · Soft-launch creatives</h3>
   <time datetime="2026-12-21">21 December 2026</time>
   <ul>
@@ -200,6 +210,27 @@
         <label for="introId">4 s intro for this angle</label>
         <select id="introId"></select>
         <p class="hint">Use Suggest with AI for teaser copy or upload a finished AI clip under Footage and select it here. Clips play muted for four seconds and replace the teaser text.</p>
+        <details id="studio" class="hidden">
+          <summary>Generate an AI intro · Kling 3.0</summary>
+          <p class="hint">4 seconds · 9:16 · silent. Only the scene description goes to Magnific. Each new take costs credits.</p>
+          <label for="scene">Scene and camera movement</label>
+          <textarea id="scene" rows="5" maxlength="2400" placeholder="Two tropical fish chase a shimmering bubble. Push through it until turquoise fills the frame."></textarea>
+          <div class="actions">
+            <button type="button" class="btn ghost" id="idea">Use angle idea</button>
+            <select aria-label="Intro resolution" id="quality" style="width:auto"><option>1080p</option><option>720p</option></select>
+            <button type="button" class="btn" id="quoteIntro">Check price</button>
+          </div>
+          <p id="clipStatus" role="status"></p>
+          <video id="clipPlayer" controls muted playsinline hidden></video>
+          <div class="actions">
+            <button type="button" class="btn" id="buyIntro" hidden>Generate</button>
+            <button type="button" class="btn ghost" id="refreshIntro" hidden>Check status</button>
+            <button type="button" class="btn" id="useIntro" hidden>Approve and save to Drive</button>
+          </div>
+        </details>
+        <label for="introVoice">Intro voiceover · optional</label>
+        <input type="text" id="introVoice" maxlength="160" placeholder="Create your own aquarium while solving puzzles.">
+        <p class="hint">Starts at 0.25 s with this angle’s voice. Keep it short. Gameplay narration waits for this line to finish.</p>
         <label for="cap">Maximum per export · all angles</label>
         <select id="cap"><option value="20">20 MB</option><option value="25" selected>25 MB</option><option value="30">30 MB</option></select>
       </div>
@@ -280,7 +311,7 @@ function go(i) {
   if (state.step === 2) saveForm();
   state.step = i; renderSteps();
   if (i === 3) enterPackshot(); if (i === 4) renderReview();
-  if (i === 2) loadForm();
+  if (i === 2) loadForm(); else $('#clipPlayer').pause();
   if (i === 2 && state.aiOn && aiFor !== state.footageId) runAi();
   window.scrollTo(0, 0);
 }
@@ -301,6 +332,10 @@ async function loadGames(selectId) {
   sel.onchange = () => pickGame(games.find(g => g.id === sel.value));
 }
 async function pickGame(g, manual = '') {
+  if (g?.id !== state.game?.id) {
+    for (const a of state.angles) Object.assign(a, {clip:null, scene:'', visual:'', intro_id:'', intro_voice:'', clipNote:''});
+    $('#introId').value = ''; $('#introVoice').value = '';
+  }
   state.game = g || null; state.logo = state.bg = state.footageId = null;
   const box = $('#prefixBox'); box.replaceChildren();
   if (!g) return;
@@ -331,7 +366,7 @@ async function loadAssets() {
   const logos = r.assets.filter(a => a.role === 'logo'), bgs = r.assets.filter(a => a.role === 'endcard_bg');
   if (!logos.find(a => a.id === state.logo)) state.logo = logos[0]?.id || null;
   if (!bgs.find(a => a.id === state.bg)) state.bg = null;
-  if (!r.footage.find(a => a.id === state.footageId)) state.footageId = r.footage[0]?.id || null;
+  if (!r.footage.find(a => a.id === state.footageId)) state.footageId = r.footage.find(f => !f.name.startsWith('AI-intro-'))?.id || null;
   renderAssets();
 }
 function assetList(ul, items, key, allowNone) {
@@ -349,7 +384,7 @@ function assetList(ul, items, key, allowNone) {
 function renderAssets() {
   assetList($('#logoList'), state.assets.filter(a => a.role === 'logo'), 'logo', false);
   assetList($('#bgList'), state.assets.filter(a => a.role === 'endcard_bg'), 'bg', true);
-  assetList($('#footageList'), state.footage, 'footage', false);
+  assetList($('#footageList'), state.footage.filter(f => !f.name.startsWith('AI-intro-')), 'footage', false);
 }
 $('#uploadBtn').onclick = async () => {
   if (!state.game) return alert('Choose a game first.');
@@ -400,6 +435,7 @@ function loadForm() {
   $('#cropTop').value = a.crop_top_pct; $('#cropBottom').value = a.crop_bottom_pct; $('#hook').value = a.hook;
   $('#music').value = a.music_prompt; if (a.voice_id) $('#voice').value = a.voice_id;
   $('#aiWhy').textContent = a.why || '';
+  resumeClip(a); clipView(a);
   state.lines = a.lines; renderLines(); renderFx(); updateTotal();
 }
 function saveForm() {
@@ -466,6 +502,113 @@ async function loadVoices() {
   } catch (e) { $('#voice').replaceChildren(el('option', { textContent: 'Could not load voices: ' + e.message })); }
 }
 
+// Each take belongs to an angle. The quote token fixes both the price and the prompt.
+const clipPost = (path, body = {}) => api('/api/intros/' + path, {
+  method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+});
+function clipKey(a) {
+  return ['intro', $('#who').textContent, state.game?.id, state.angles.indexOf(a)].join(':');
+}
+function clipView(a) {
+  if (!a || a !== cur()) return;
+  const c = a.clip || {}, pending = ['processing', 'submitting'].includes(c.status);
+  $('#scene').value = a.scene || '';
+  $('#quality').value = a.quality || '1080p';
+  $('#introVoice').value = a.intro_voice || '';
+  $('#clipStatus').textContent = a.clipNote || '';
+  $('#buyIntro').hidden = c.status !== 'quoted';
+  $('#buyIntro').textContent = 'Generate · ' + c.credits + ' credits';
+  $('#refreshIntro').hidden = !pending;
+  $('#useIntro').hidden = c.status !== 'ready';
+  for (const id of ['scene','quality','quoteIntro','idea']) $('#'+id).disabled = !!a.busy || pending;
+  for (const id of ['buyIntro','refreshIntro','useIntro']) $('#'+id).disabled = !!a.busy;
+  const video = $('#clipPlayer');
+  video.hidden = c.status !== 'ready';
+  const url = video.hidden ? '' : '/api/intros/' + c.id + '/preview';
+  if ((video.getAttribute('src') || '') !== url) {
+    video.pause();
+    if (url) video.src = url;
+    else { video.removeAttribute('src'); video.load(); }
+  }
+}
+function clipChanged() {
+  const a = cur();
+  a.scene = $('#scene').value; a.quality = $('#quality').value;
+  if (a.clip?.status === 'quoted') { a.clip = null; a.clipNote = ''; clipView(a); }
+}
+$('#scene').oninput = $('#quality').onchange = clipChanged;
+$('#introVoice').oninput = () => { cur().intro_voice = $('#introVoice').value; };
+function sceneIdea(a) {
+  const idea = a.visual || $('#brief').value.trim() || a.hook;
+  return ('One continuous portrait shot in a polished, colorful 3D mobile game style. ' +
+    idea + ' Keep the action centered. In the last second push into the main object until it fills the screen. No text, logos or UI.').slice(0,2400);
+}
+$('#idea').onclick = () => { saveForm(); $('#scene').value = sceneIdea(cur()); clipChanged(); };
+function resumeClip(a) {
+  if (!state.game || !state.magnific || a.clip) return;
+  const id = localStorage.getItem(clipKey(a));
+  if (id) { $('#studio').open = true; a.clip = {id, status:'processing'}; clipAction('refresh', a); }
+}
+async function clipAction(action, a = cur()) {
+  if (a.busy || !state.game) return;
+  const game = state.game.id, key = clipKey(a), old = a.clip;
+  if (action === 'quote' && old?.status === 'ready' && !confirm('Replace this preview? Save it first to keep it in Drive.')) return;
+  if (action === 'submit' && !confirm('Spend ' + old.credits + ' Magnific credits on one four-second clip?')) return;
+  a.busy = true;
+  if (action !== 'refresh') a.clipNote = 'Working…';
+  clipView(a);
+  try {
+    if (action === 'quote') {
+      const q = await clipPost('quote', {game, prompt:a.scene || '', resolution:a.quality || '1080p'});
+      if (state.game?.id !== game) return;
+      a.polls = 0;
+      a.clip = {...q, status:'quoted'};
+      a.clipNote = 'Quote valid for five minutes. No credits spent yet.';
+      localStorage.removeItem(key);
+    } else {
+      if (action === 'submit') {
+        localStorage.setItem(key, old.id);
+        a.clip = {id:old.id, status:'submitting'};
+      }
+      const result = await clipPost(old.id + '/' + action);
+      if (state.game?.id !== game) return;
+      if (result.game !== game) throw Error('Wrong game. Select the original game.');
+      a.clip = result;
+      if (result.status === 'quoted') {
+        a.clip = null; a.clipNote = 'No charge submitted. Check the price again.'; localStorage.removeItem(key);
+      } else if (result.status === 'saved') {
+        localStorage.removeItem(key);
+        if (state.game?.id !== game || !state.angles.includes(a)) return;
+        const file = {id:result.drive_id, name:'AI-intro-' + result.id.slice(0,12) + '.mp4'};
+        if (!state.footage.some(f => f.id === file.id)) state.footage.push(file);
+        a.intro_id = file.id;
+        if (a === cur()) {
+          if (!Array.from($('#introId').options).some(o => o.value === file.id)) $('#introId').add(new Option(file.name,file.id));
+          $('#introId').value = file.id;
+        }
+        a.clipNote = 'Saved to Drive and selected for this angle.';
+      } else if (['processing','submitting'].includes(result.status)) {
+        a.clipNote = 'Generating in Magnific. You can work on another angle.';
+        if ((a.polls = (a.polls || 0) + 1) < 90)
+          setTimeout(() => { if (a.clip === result && state.game?.id === game && state.angles.includes(a)) clipAction('refresh',a); }, 8000);
+        else a.clipNote = 'Still pending. Check Magnific history before starting another take.';
+      } else if (result.status === 'ready') {
+        a.clipNote = 'Preview this take. Approve it to replace the selected intro.';
+      } else {
+        localStorage.removeItem(key);
+        a.clipNote = 'Status: ' + result.status + '. Check Magnific history before generating again.';
+      }
+    }
+  } catch(e) {
+    if (state.game?.id !== game) return;
+    a.clipNote = e.message;
+    if (action === 'submit') a.clipNote += ' Check status before trying again.';
+    if (action === 'refresh' && e.message === 'Intro not found') { a.clip = null; localStorage.removeItem(key); }
+  } finally { a.busy = false; clipView(a); }
+}
+for (const [id, action] of Object.entries({quoteIntro:'quote',buyIntro:'submit',refreshIntro:'refresh',useIntro:'approve'}))
+  $('#'+id).onclick = () => clipAction(action);
+
 // ---- AI suggestion ----------------------------------------------------------------
 let aiFor = null;
 const filled = a => a.hook.trim() || a.lines.some(l => l.text.trim());
@@ -476,6 +619,9 @@ function applySuggestion(a, r) {
     a.trim_len = Math.min(50, a.trim_len);
     spreadLines(a.lines, a.trim_len);
   }
+  const visual = (r.rationale || '').match(/INTRO:\s*([^\n]+)/i);
+  a.visual = visual ? visual[1] : '';
+  if (!a.scene && !a.clip && !a.busy) a.scene = sceneIdea(a);
   a.effects = a.effects.filter(e => e.end <= a.trim_len);
 }
 async function runAi(every = false) {
@@ -487,7 +633,7 @@ async function runAi(every = false) {
   try {
     const others = state.angles.map((a, i) => ({ n: i + 1, hook: a.hook, lines: a.lines.map(l => l.text).filter(Boolean) })).filter((o, i) => i !== state.cur && (o.hook || o.lines.length));
     const { id } = await api('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ game: state.game.name, footage_id: state.footageId, brief: $('#brief').value + (soft() ? ' Write a hook under eight words for a separate four-second teaser. Keep gameplay under 51 seconds. Use short voice lines that finish before the packshot.' : ''), lang: $('#lang').value,
+      body: JSON.stringify({ game: state.game.name, footage_id: state.footageId, brief: $('#brief').value + (soft() ? ' End the rationale with INTRO: followed by one concrete, visual four-second scene idea with a subject, action and camera move for this game, without text or UI. Write a hook under eight words for a separate four-second teaser. Keep gameplay under 51 seconds. Use short voice lines that finish before the packshot.' : ''), lang: $('#lang').value,
         total: state.angles.length, index: state.cur + 1, others, every }) });
     for (;;) {
       await new Promise(r => setTimeout(r, 2500));
@@ -590,7 +736,7 @@ function cleanFx(list, len) {
     .filter(e => e.type !== 'text_tile' || (e.text || '').trim());
 }
 function angleSpec(a) {
-  return { name: a.name, intro_id: soft() ? a.intro_id || '' : '', hook: a.hook, lines: a.lines.filter(l => l.text.trim()), voice_id: a.voice_id, music_prompt: (a.music_prompt || '').trim(),
+  return { name: a.name, intro_voice: soft() ? (a.intro_voice || '').trim() : '', intro_id: soft() ? a.intro_id || '' : '', hook: a.hook, lines: a.lines.filter(l => l.text.trim()), voice_id: a.voice_id, music_prompt: (a.music_prompt || '').trim(),
     trim_start: a.trim_start, trim_len: a.trim_len, crop_top_pct: a.crop_top_pct, crop_bottom_pct: a.crop_bottom_pct, effects: cleanFx(a.effects, a.trim_len) };
 }
 function currentSpec() {
@@ -613,7 +759,10 @@ async function renderReview() {
   const rows = [['Game', s.game], ['Next id', state.prefix?.next_id], ['Concept', s.concept], ['Footage', name(s.footage_id)], ['Logo', name(s.logo_id)],
     ['Language / subtitles', `${s.lang} · ${s.subtitles}`], ['Sizes', s.ratios.join(', ')]];
   if (s.soft_launch) rows.push(['Soft launch', `4 s intro + gameplay + 5 s packshot · ${s.limit_mb} MB max per file`]);
+  s.angles.forEach((a,i) => { if (a.intro_voice) rows.push(['v' + (i+1) + ' intro voice',a.intro_voice]); });
   s.angles.forEach((a, i) => rows.push([`_v${i + 1} ${a.name}`, `Start at ${a.trim_start}s · ${a.trim_len}s gameplay · ${(a.trim_len + (s.soft_launch ? 9 : 5)).toFixed(1)} s total · ${a.lines.length} voice lines · ${a.music_prompt ? 'music' : 'no music'} · ${a.effects.length} effects · hook: ${a.intro_id ? name(a.intro_id) : a.hook.trim() || '—'}`]));
+  const unused = state.angles.filter(a => ['processing','submitting','ready'].includes(a.clip?.status));
+  if (s.soft_launch && unused.length) $('#problems').append(el('div', {className:'note warn', textContent:'Unapproved AI takes will be skipped. Return to Creative to approve them or render with the selected intros.'}));
   const pend = state.draft ? state.draft.angles.filter(a => !a.approved).map(a => '_v' + a.version) : [];
   rows.push(['Packshots', pend.length ? `not approved: ${pend.join(', ')}` : 'all approved']);
   $('#review').replaceChildren(el('table', {}, ...rows.map(([k, v]) => el('tr', {}, el('th', { textContent: k }), el('td', { textContent: String(v) })))));
@@ -677,7 +826,7 @@ $$('.tab[data-view]').forEach(t => t.onclick = () => view(t.dataset.view));
     $('#who').textContent = (await me.json()).user; $('#nav').classList.remove('hidden');
     state.angles = [newAngle(1)]; state.angles.push(newAngle(2, state.angles[0]), newAngle(3, state.angles[0])); renderAngleTabs(); loadForm();
     renderSteps(); view('new');
-    const cfg = await api('/api/config'); state.aiOn = cfg.ai;
+    const cfg = await api('/api/config'); state.aiOn = cfg.ai; state.magnific = cfg.magnific; $('#studio').classList.toggle('hidden', !cfg.magnific);
     if (!cfg.ai) { $('#aiRun').disabled = true; $('#aiMsg').textContent = 'AI suggestions are switched off on this server (no AI provider configured). Fill the fields by hand.'; }
     await Promise.all([loadGames(), loadVoices()]);
   } catch (e) { console.error(e); }

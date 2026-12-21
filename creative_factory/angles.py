@@ -35,6 +35,7 @@ class Angle:
     effects: list = field(default_factory=list)  # [{"type": border_glow|sign|text_tile, "start": s, "end": s, ...}]
     packshot: Optional[dict] = None  # overrides of the shared packshot (title, tagline, cta, colours, ...)
     intro_id: str = ""  # optional muted Drive clip for soft launches
+    intro_voice: str = ""
 
     def to_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__dataclass_fields__}

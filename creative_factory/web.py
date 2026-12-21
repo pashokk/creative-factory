@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import analysis, angles as angles_mod, elevenlabs, naming, packshot, qa
+from . import magnific, analysis, angles as angles_mod, elevenlabs, naming, packshot, qa
 from .auth import AuthError, GoogleAuth
 from .drive import FOLDER, Drive
 from .draft import SHARED, DraftError, DraftStore
@@ -441,7 +441,7 @@ def _run_analysis(task_id: str, game: str, footage_id: str, brief: str, lang: st
 
 @app.get("/api/config")
 def config(user: str = Depends(current_user)):
-    return {"ai": analysis.provider() is not None, "max_angles": angles_mod.MAX_ANGLES,
+    return {"magnific": magnific.enabled(user), "ai": analysis.provider() is not None, "max_angles": angles_mod.MAX_ANGLES,
             "default_angles": angles_mod.DEFAULT_ANGLE_COUNT}
 
 
@@ -498,3 +498,48 @@ def icon(name: str = "favicon.ico"):
 @app.get("/")
 def index():
     return FileResponse(os.path.join(STATIC, "index.html"))
+
+
+# A quote is free. Only an explicit submit request can create a paid task.
+intros = magnific.Intros(DATA_DIR)
+
+
+def intro_user(user: str = Depends(current_user)):
+    if not magnific.enabled(user):
+        raise HTTPException(403, "Magnific is not configured for this account.")
+    return user
+
+
+@app.post("/api/intros/quote")
+def quote_intro(body: dict, user: str = Depends(intro_user)):
+    game = body.get("game")
+    if not any(g["id"] == game for g in games(user)):
+        raise HTTPException(400, "Select an existing game.")
+    return intros.quote(user, game, str(body.get("prompt", "")), body.get("resolution"))
+
+
+@app.post("/api/intros/{key}/submit")
+def submit_intro(key: str, user: str = Depends(intro_user)):
+    return intros.submit(user, key)
+
+
+@app.post("/api/intros/{key}/refresh")
+def refresh_intro(key: str, user: str = Depends(intro_user)):
+    return intros.poll(user, key)
+
+
+@app.get("/api/intros/{key}/preview")
+def preview_intro(key: str, user: str = Depends(intro_user)):
+    row = intros.get(user, key)
+    if row["status"] != "ready" or not intros.path(row).is_file():
+        raise HTTPException(404, "Preview unavailable")
+    return FileResponse(intros.path(row), media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/intros/{key}/approve")
+def approve_intro(key: str, user: str = Depends(intro_user)):
+    def upload(game, path, name):
+        folder = _assets_folder(game, create=True, sub="Footage")
+        existing = drive.find_child(folder, name, folder=False)
+        return (existing or drive.upload(path, folder, name))["id"]
+    return intros.approve(user, key, upload)

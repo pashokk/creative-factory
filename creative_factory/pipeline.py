@@ -57,6 +57,7 @@ class JobSpec:
     # Angles (see angles.py). No `angles` = the single creative described by the fields above (angle 1,
     # old end card). With angles, each carries its own hook, voiceover, cut, effects, ...; fields it leaves
     # out come from the top-level ones, and the end card is the approved packshot of that angle.
+    intro_voice: str = ""
     soft_launch: bool = False
     angle_count: int = 1  # the wizard sends 3 by default; a stored old job has no angles, so it counts as 1
     angles: list = field(default_factory=list)
@@ -77,6 +78,8 @@ def validate(spec: JobSpec) -> list[str]:
         if type(spec.limit_mb) not in (int, float) or not 20 <= spec.limit_mb <= 30:
             problems.append("Choose a limit from 20 to 30 MB")
         for a in resolved:
+            if not isinstance(a.intro_voice, str) or len(a.intro_voice) > 160:
+                problems.append("Intro voiceover must be at most 160 characters")
             if not a.intro_id and not a.hook.strip():
                 problems.append(f"v{a.version}: add hook text or a four-second clip")
             if not isinstance(a.intro_id, str):
@@ -190,8 +193,13 @@ def build_audio(spec: JobSpec, work: str, total_s: float, out: str, say: Progres
     """Mixes the voiceover (and music); returns (warnings, word timings in final-video seconds)."""
     warnings: list[str] = []
     paths, line_words = [], []
-    for i, line in enumerate(spec.lines):
-        say(f"Voiceover line {i + 1} of {len(spec.lines)}")
+    lines = spec.lines
+    if spec.soft_launch:
+        lines = [dict(line, start=INTRO_S + float(line["start"])) for line in lines]
+        if spec.intro_voice.strip():
+            lines.insert(0, {"start": 0.25, "text": spec.intro_voice.strip()})
+    for i, line in enumerate(lines):
+        say(f"Voiceover line {i + 1} of {len(lines)}")
         mp3 = os.path.join(work, f"vo{i}.mp3")
         text = line["text"].strip()
         try:
@@ -201,9 +209,8 @@ def build_audio(spec: JobSpec, work: str, total_s: float, out: str, say: Progres
             words = []
         paths.append(mp3)
         line_words.append(words or subtitles.estimate_words(text, _duration(mp3)))
-    starts = place_lines(spec.lines, [_duration(p) for p in paths])
+    starts = place_lines(lines, [_duration(p) for p in paths])
     if spec.soft_launch:
-        starts = [s + INTRO_S for s in starts]
         if starts and starts[-1] + _duration(paths[-1]) > total_s - ENDCARD_S:
             raise ValueError("Narration reaches the packshot. Shorten the script or start lines earlier.")
     words_abs = [(w, start + ws, start + we) for start, ws_list in zip(starts, line_words) for w, ws, we in ws_list]
@@ -353,7 +360,7 @@ def _angle_spec(spec: JobSpec, a: angles_mod.Angle) -> JobSpec:
     return replace(spec, footage_id=a.footage_id or spec.footage_id, voice_id=a.voice_id,
                    music_prompt=a.music_prompt, trim_start=a.trim_start, trim_len=a.trim_len,
                    crop_top_pct=a.crop_top_pct, crop_bottom_pct=a.crop_bottom_pct, hook=a.hook,
-                   lines=a.lines, angles=[], packshots={})
+                   intro_voice=a.intro_voice, lines=a.lines, angles=[], packshots={})
 
 
 def render_gameplay(spec: JobSpec, a: angles_mod.Angle, footage: str, out: str) -> None:
@@ -369,8 +376,10 @@ def intro_graph(spec: JobSpec, external: bool, out: str) -> str:
     """Prepend a muted Drive clip or replay the opening move with AI copy."""
     if external:
         src = _fit(1080, 1920).replace("[0:v]", "[3:v]setpts=PTS-STARTPTS,fps=30,")
-        return (src + f",trim=end_frame={INTRO_S * FPS},setpts=PTS-STARTPTS[intro];"
-                "[intro][0:v]concat=n=2:v=1:a=0[body];")
+        # Dissolve into a six-frame hold of the first real frame. Keep game time zero at 4s.
+        return (src + f",trim=end_frame={INTRO_S * FPS},settb=1/{FPS},setpts=N,fps=30[intro];"
+                f"[0:v]tpad=start=6:start_mode=clone,settb=1/{FPS},setpts=N,fps=30[game];"
+                "[intro][game]xfade=transition=fade:duration=0.2:offset=3.8,format=yuv420p[body];")
     import textwrap
     lines = textwrap.wrap(spec.hook, width=17)
     if len(lines) > 5:
