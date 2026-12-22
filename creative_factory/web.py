@@ -416,7 +416,7 @@ def angle_brief(brief: str, index: int, total: int, others: list) -> str:
 
 
 def _run_analysis(task_id: str, game: str, footage_id: str, brief: str, lang: str,
-                  total: int = 1, index: int = 1, others: list = (), every: bool = False) -> None:
+                  total: int = 1, index: int = 1, others: list = (), every: bool = False, director=None) -> None:
     """One suggestion for angle `index` of `total`, or (every=True) one per angle, each steered away from the others."""
     try:
         with tempfile.TemporaryDirectory() as work:
@@ -424,7 +424,7 @@ def _run_analysis(task_id: str, game: str, footage_id: str, brief: str, lang: st
             duration = qa.probe(video).duration_s
             if not every:
                 result = analysis.suggest(video, work, game, angle_brief(brief, index, total, list(others)),
-                                          duration, lang)
+                                          duration, lang, prov=director)
                 _analyses[task_id] = {"status": "done", "result": result, "duration": duration}
                 return
             results: list[dict] = []
@@ -433,15 +433,21 @@ def _run_analysis(task_id: str, game: str, footage_id: str, brief: str, lang: st
                 done = [{"n": i + 1, "hook": r["hook"], "lines": [l["text"] for l in r["lines"]]}
                         for i, r in enumerate(results)]
                 results.append(analysis.suggest(video, os.path.join(work, f"a{n}"), game,
-                                                angle_brief(brief, n, total, done), duration, lang))
+                                                angle_brief(brief, n, total, done), duration, lang, prov=director))
         _analyses[task_id] = {"status": "done", "results": results, "duration": duration}
     except Exception as e:
         _analyses[task_id] = {"status": "failed", "error": str(e) or type(e).__name__}
 
 
+def directors():
+    if os.getenv("ANALYSIS_PROVIDER") or os.getenv("ANALYSIS_MODEL"):
+        return [analysis.provider()] if analysis.provider() else []
+    return [p for p in analysis.ORDER if analysis._configured(p)]
+
+
 @app.get("/api/config")
 def config(user: str = Depends(current_user)):
-    return {"videos": magnific.VIDEOS, "images": magnific.IMAGES, "magnific": magnific.enabled(user), "ai": analysis.provider() is not None, "max_angles": angles_mod.MAX_ANGLES,
+    return {"directors": directors(), "videos": magnific.VIDEOS, "images": magnific.IMAGES, "magnific": magnific.enabled(user), "ai": analysis.provider() is not None, "max_angles": angles_mod.MAX_ANGLES,
             "default_angles": angles_mod.DEFAULT_ANGLE_COUNT}
 
 
@@ -449,6 +455,9 @@ def config(user: str = Depends(current_user)):
 def analyze(body: dict, user: str = Depends(current_user)):
     if analysis.provider() is None:
         raise HTTPException(400, "AI suggestions are not configured (PLANNER_RUNTIME_ARN, OPENAI_API_KEY or ANTHROPIC_API_KEY)")
+    director = body.get("director") or None
+    if director and director not in directors():
+        raise HTTPException(400, "Director unavailable")
     game, footage_id = str(body.get("game", "")), str(body.get("footage_id", ""))
     if not game or not footage_id:
         raise HTTPException(400, "game and footage_id are required")
@@ -465,7 +474,7 @@ def analyze(body: dict, user: str = Depends(current_user)):
               for o in (body.get("others") or [])[:2] if isinstance(o, dict)]
     threading.Thread(target=_run_analysis, daemon=True, args=(
         task_id, game, footage_id, str(body.get("brief", ""))[:2000], str(body.get("lang", "EN"))[:2],
-        total, index, others, bool(body.get("every")))).start()
+        total, index, others, bool(body.get("every")), director)).start()
     return {"id": task_id}
 
 

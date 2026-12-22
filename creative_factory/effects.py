@@ -19,7 +19,7 @@ FONT_BOLD = "/usr/share/fonts/opentype/inter/Inter-Black.otf"
 FONT_FALLBACK = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-KINDS = ("border_glow", "sign", "text_tile")
+KINDS = ("zoom", "border_glow", "sign", "text_tile")
 
 
 def _font() -> str:
@@ -125,7 +125,18 @@ def _text_tile(e: dict, i: int, w: int, h: int, fps: int) -> tuple[str, str]:
     return chain, f"overlay=x=0:y=H*{pos}-h/2:eof_action=pass:format=auto"
 
 
-_BUILDERS = {"border_glow": _border_glow, "sign": _sign, "text_tile": _text_tile}
+def _zoom(e, i, w, h, fps):
+    start, end = _window(e)
+    scale, x, y = (float(e.get(k, d)) for k, d in (("scale", 1.18), ("x", .5), ("y", .5)))
+    if not (1 <= scale <= 1.5 and 0 <= x <= 1 and 0 <= y <= 1 and end <= 60):
+        raise ValueError("Zoom needs 1–1.5× magnification and normalized coordinates")
+    # One output per input frame. Ease back to full view at both boundaries.
+    z = f"1+{scale-1}*pow(sin(PI*clip((on/{fps}-{start})/{end-start},0,1)),2)"
+    return (f"zoompan=z='{z}':x='(iw-iw/zoom)*{x}':y='(ih-ih/zoom)*{y}':"
+            f"d=1:s={w}x{h}:fps={fps},setsar=1", None)
+
+
+_BUILDERS = {"zoom": _zoom, "border_glow": _border_glow, "sign": _sign, "text_tile": _text_tile}
 
 
 def validate(edits: list[dict], max_end: float | None = None) -> list[dict]:
@@ -154,6 +165,10 @@ def graph(edits: list[dict], src: str, dst: str, width: int, height: int, fps: i
             raise ValueError(f"unknown edit type {kind!r}; known: {', '.join(KINDS)}")
         chain, ov = _BUILDERS[kind](e, i, width, height, fps)
         out = dst if i == len(edits) - 1 else f"fx{i}"
+        if ov is None:
+            parts.append(f"[{last}]{chain}[{out}]")
+            last = out
+            continue
         parts.append(chain.replace(f"[g{i}]", f"[fxg{i}]"))
         parts.append(f"[{last}][fxg{i}]{ov}[{out}]")
         last = out
@@ -165,17 +180,7 @@ def build_filter(edits: list[dict], width: int, height: int, fps: int = 30, pre:
     base = f"[0:v]{pre + ',' if pre else ''}scale={width}:{height},fps={fps},setsar=1[base]"
     if not edits:
         return base.replace("[base]", "[vout]")
-    parts, last = [base], "base"
-    for i, e in enumerate(edits):
-        kind = e.get("type")
-        if kind not in _BUILDERS:
-            raise ValueError(f"unknown edit type {kind!r}; known: {', '.join(KINDS)}")
-        chain, ov = _BUILDERS[kind](e, i, width, height, fps)
-        out = "vout" if i == len(edits) - 1 else f"v{i}"
-        parts.append(chain)
-        parts.append(f"[{last}][g{i}]{ov}[{out}]")
-        last = out
-    return ";".join(parts)
+    return base + ";" + graph(edits, "base", "vout", width, height, fps)
 
 
 def render(

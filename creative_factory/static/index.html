@@ -113,13 +113,15 @@
   <nav id="nav" class="hidden">
     <button class="tab" data-view="new" aria-current="true">New creative</button>
     <button class="tab" data-view="jobs">Jobs</button>
-    <button class="tab" id="openChanges" aria-haspopup="dialog" aria-controls="changes">Changelog <span>v2.2</span></button>
+    <button class="tab" id="openChanges" aria-haspopup="dialog" aria-controls="changes">Changelog <span>v2.3</span></button>
   </nav>
   <span class="who" id="who"></span>
 </header>
 <dialog id="changes" aria-labelledby="changesTitle">
   <h2><span id="changesTitle">Changelog</span><button class="tab" id="closeChanges" autofocus>Close</button></h2>
   <!-- Add new releases first and update the version beside Changelog in the header. -->
+  <h3>v2.3 · Creative Director</h3>
+  <p>Choose an available planner and editing intensity. Review suggested moments, adjust zoom positions and customize border colors before rendering.</p>
   <h3>v2.2 · Intro Studio</h3>
   <p>Choose motion per angle, optionally generate a starting image, then preview and price the animation separately. Availability depends on your Magnific API key.</p>
   <h3>v2.1 · AI video intros</h3>
@@ -191,6 +193,9 @@
       <label for="angleName">Angle name (for you; not in the file name)</label>
       <input type="text" id="angleName" maxlength="40" placeholder="e.g. Brain teaser">
       <div id="aiBox" class="note ok" style="margin-bottom:14px">
+        <label for="director">Creative Director</label><select id="director"><option value="">Auto</option></select>
+        <label for="pace">Gameplay editing on AI suggestion</label>
+        <select id="pace"><option>Clean</option><option selected>Balanced</option><option>Dynamic</option><option>Aggressive</option><option>AI Auto</option></select>
         <div id="aiStatus"><strong>AI suggestion</strong> — it looks at the footage and fills the cut, crop, hook, voiceover and music of the angle you are on. "Suggest all angles" plans a different angle for each tab, not rewordings of one idea. You can edit anything.</div>
         <label for="brief" style="margin-top:8px">What should the ad stress? (optional)</label>
         <input type="text" id="brief" placeholder="e.g. relaxing, for word-game fans; show the hint buttons">
@@ -254,7 +259,7 @@
       <textarea id="music">Light upbeat puzzle-game background music, soft piano and plucked strings, warm and curious, no vocals</textarea>
       <label>Effects <span class="hint" style="font-weight:400">(optional; seconds on the gameplay, before the packshot)</span></label>
       <div id="fx"></div>
-      <div class="actions" style="margin-top:6px"><button class="btn ghost" id="fxGlow" type="button">+ Border glow</button><button class="btn ghost" id="fxSign" type="button">+ FAIL sign</button><button class="btn ghost" id="fxTile" type="button">+ Text tile</button></div>
+      <div class="actions" style="margin-top:6px"><button class="btn ghost" id="fxZoom" type="button">+ Camera zoom</button><button class="btn ghost" id="fxGlow" type="button">+ Border glow</button><button class="btn ghost" id="fxSign" type="button">+ FAIL sign</button><button class="btn ghost" id="fxTile" type="button">+ Text tile</button></div>
       <label for="subs">Subtitles</label>
       <select id="subs"><option value="pop" selected>Pop — uppercase words, the spoken word highlighted (TikTok style)</option><option value="clean">Clean — sentence captions on a dark box (Instagram style)</option><option value="off">Off</option></select>
       <label>Sizes</label>
@@ -482,10 +487,12 @@ function spread() { spreadLines(state.lines, total() - (soft() ? 9 : 0)); render
 $('#addLine').onclick = () => { state.lines.push({ start: 0, text: '' }); spread(); };
 $('#spread').onclick = spread;
 ['trimLen'].forEach(id => $('#' + id).oninput = updateTotal);
-const FX_NAMES = { border_glow: 'Border glow', sign: 'FAIL sign', text_tile: 'Text tile' };
+const FX_NAMES = { zoom:'Zoom', border_glow: 'Border glow', sign: 'FAIL sign', text_tile: 'Text tile' };
 function fxRow(e, i) {
   const num = (key, title) => el('input', { type: 'number', min: 0, step: 0.1, value: e[key], title, oninput: ev => { e[key] = +ev.target.value; } });
-  const extra = e.type === 'border_glow' ? el('span', { className: 'hint', style: 'margin:0', textContent: 'soft red screen border' })
+  const extra = e.type === 'zoom' ? el('div', {style:'display:flex;gap:4px'}, ...['scale','x','y'].map(k =>
+    el('label', {textContent:k}, el('input',{type:'number',min:k==='scale'?1:0,max:k==='scale'?1.5:1,step:0.01,value:e[k],oninput:ev=>e[k]=+ev.target.value}))))
+    : e.type === 'border_glow' ? el('input', {type:'color', value:e.color || '#ff1e1e', oninput:ev=>e.color=ev.target.value})
     : el('input', { type: 'text', maxLength: e.type === 'sign' ? 12 : 60, value: e.text || '', placeholder: e.type === 'sign' ? 'FAIL' : 'On-screen text', oninput: ev => { e.text = ev.target.value; } });
   return el('div', { className: 'fx' }, el('span', { className: 'kind', textContent: FX_NAMES[e.type] }), num('start', 'Start second'), num('end', 'End second'), extra,
     el('button', { className: 'btn ghost', type: 'button', textContent: '✕', title: 'Remove effect', onclick: () => { cur().effects.splice(i, 1); renderFx(); } }));
@@ -496,9 +503,10 @@ function renderFx() {
 }
 function addFx(type) {
   const len = +$('#trimLen').value || 40, start = Math.min(3, Math.max(0, len - 3));
-  cur().effects.push({ type, start, end: Math.min(+(start + 2).toFixed(1), len), ...(type === 'sign' ? { text: 'FAIL' } : type === 'text_tile' ? { text: 'Can you solve it?' } : {}) });
+  cur().effects.push({ type, start, end: Math.min(+(start + 2).toFixed(1), len), ...(type === 'zoom' ? {scale:1.18,x:0.5,y:0.5} : type === 'sign' ? { text: 'FAIL' } : type === 'text_tile' ? { text: 'Can you solve it?' } : {}) });
   renderFx();
 }
+$('#fxZoom').onclick = () => addFx('zoom');
 $('#fxGlow').onclick = () => addFx('border_glow'); $('#fxSign').onclick = () => addFx('sign'); $('#fxTile').onclick = () => addFx('text_tile');
 async function loadVoices() {
   try {
@@ -637,6 +645,22 @@ for (const [id, action] of Object.entries({quoteFrame:'frame',quoteIntro:'quote'
 // ---- AI suggestion ----------------------------------------------------------------
 let aiFor = null;
 const filled = a => a.hook.trim() || a.lines.some(l => l.text.trim());
+function planEdits(a, pace) {
+  a.effects = a.effects.filter(e => !e.directed && e.end <= a.trim_len);
+  const [limit,scale] = {Clean:[0,1],Balanced:[2,1.14],Dynamic:[3,1.22],Aggressive:[4,1.30],'AI Auto':[4,1.18]}[pace];
+  if (!limit) return;
+  const shots = [...a.why.matchAll(/SHOT:\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+(#[a-f0-9]{6})/ig)];
+  const beats = shots.length || pace==='AI Auto' ? shots : a.lines.map(l=>[null,+l.start+1,.5,.5,'#26baff']);
+  let count = 0;
+  for (const [,time,x,y,color] of beats) {
+    const start = Math.round((+time-1)*10)/10, end = +(start+2).toFixed(1);
+    if (!(start>=0 && end<=a.trim_len && x>=0 && x<=1 && y>=0 && y<=1) ||
+        a.effects.some(e=>e.type==='zoom' && start<e.end && end>e.start)) continue;
+    a.effects.push({type:'zoom',start,end,x:+x,y:+y,scale,directed:true});
+    if (shots.length || pace==='Aggressive') a.effects.push({type:'border_glow',start:+(start+.6).toFixed(1),end,color,directed:true});
+    if (++count>=limit) break;
+  }
+}
 function applySuggestion(a, r) {
   a.trim_start = r.trim_start; a.trim_len = r.trim_len; a.crop_top_pct = r.crop_top_pct; a.crop_bottom_pct = r.crop_bottom_pct;
   a.hook = r.hook; a.music_prompt = r.music_prompt || a.music_prompt; if (r.lines.length) a.lines = r.lines; a.why = r.rationale || '';
@@ -647,7 +671,7 @@ function applySuggestion(a, r) {
   const visual = (r.rationale || '').match(/INTRO:\s*([^\n]+)/i);
   a.visual = visual ? visual[1] : '';
   if (!a.scene && !a.clip && !a.busy) a.scene = sceneIdea(a);
-  a.effects = a.effects.filter(e => e.end <= a.trim_len);
+  planEdits(a, $('#pace').value);
 }
 async function runAi(every = false) {
   if (!state.game || !state.footageId) return;
@@ -658,7 +682,7 @@ async function runAi(every = false) {
   try {
     const others = state.angles.map((a, i) => ({ n: i + 1, hook: a.hook, lines: a.lines.map(l => l.text).filter(Boolean) })).filter((o, i) => i !== state.cur && (o.hook || o.lines.length));
     const { id } = await api('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ game: state.game.name, footage_id: state.footageId, brief: $('#brief').value + (soft() ? ' End the rationale with INTRO: followed by one concrete, visual four-second scene idea with a subject, action and camera move for this game, without text or UI. Write a hook under eight words for a separate four-second teaser. Keep gameplay under 51 seconds. Use short voice lines that finish before the packshot.' : ''), lang: $('#lang').value,
+      body: JSON.stringify({ director:$('#director').value, game: state.game.name, footage_id: state.footageId, brief: 'Editing style ' + $('#pace').value + '. In rationale include up to four separate lines formatted SHOT: 6.2 0.5 0.4 #00ccff followed by the reason. Choose real highlight times in seconds relative to your selected cut, normalized x and y focal coordinates and a matching accent color. Leave two seconds between highlights. ' + $('#brief').value + (soft() ? ' End the rationale with INTRO: followed by one concrete, visual four-second scene idea with a subject, action and camera move for this game, without text or UI. Write a hook under eight words for a separate four-second teaser. Keep gameplay under 51 seconds. Use short voice lines that finish before the packshot.' : ''), lang: $('#lang').value,
         total: state.angles.length, index: state.cur + 1, others, every }) });
     for (;;) {
       await new Promise(r => setTimeout(r, 2500));
@@ -853,6 +877,7 @@ $$('.tab[data-view]').forEach(t => t.onclick = () => view(t.dataset.view));
     renderSteps(); view('new');
     const cfg = await api('/api/config'); for (const [id, models] of [['videoModel',cfg.videos],['imageModel',cfg.images]])
       for (const [value,label] of Object.entries(models || {})) $('#'+id).add(new Option(label,value));
+    for (const id of cfg.directors || []) $('#director').add(new Option(({agentcore:'Bedrock',openai:'OpenAI',anthropic:'Claude'})[id],id));
     state.aiOn = cfg.ai; state.magnific = cfg.magnific; $('#studio').classList.toggle('hidden', !cfg.magnific);
     if (!cfg.ai) { $('#aiRun').disabled = true; $('#aiMsg').textContent = 'AI suggestions are switched off on this server (no AI provider configured). Fill the fields by hand.'; }
     await Promise.all([loadGames(), loadVoices()]);

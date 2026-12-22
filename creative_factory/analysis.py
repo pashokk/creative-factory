@@ -52,7 +52,7 @@ TOOL = {
                                          "text": {"type": "string"}}},
             },
             "music_prompt": {"type": "string"},
-            "rationale": {"type": "string", "description": "Two sentences: why this cut and these words."},
+            "rationale": {"type": "string", "description": "Explain the cut and copy. Include requested SHOT and INTRO lines exactly as specified in the brief."},
         },
     },
 }
