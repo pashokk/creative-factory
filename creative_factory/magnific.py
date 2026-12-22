@@ -1,4 +1,4 @@
-"""Kling intro generation. Only a confirmed quote can submit a paid request."""
+"""Magnific intro generation. Only a confirmed quote can submit a paid request."""
 import json
 import os
 import re
@@ -16,7 +16,25 @@ from fastapi import HTTPException
 
 from . import qa
 
-ENDPOINT = "/videos/generate/kling-30"
+VIDEOS = {"grok-imagine-video-1-5": "Grok Imagine 1.5", "google-veo3_1-fast": "Veo 3.1 Fast",
+          "bytedance-seedance-pro-2.0": "Seedance 2.0", "kling-30": "Kling 3.0"}
+IMAGES = {"imagen-nano-banana-2": "Nano Banana Pro", "imagen-nano-banana-2-flash": "Nano Banana 2",
+          "gpt-2": "GPT 2"}
+GUARD = " Keep surfaces blank. No letters, numbers, captions, logos, watermarks or UI."
+
+
+def endpoint(model):
+    if model in IMAGES:
+        return "/images/generate/" + model
+    if model in VIDEOS:
+        return "/videos/generate/" + model
+    raise HTTPException(400, "Unknown intro model.")
+
+
+def unpack(row):
+    data = json.loads(row["payload"])
+    return data.pop("_model", "kling-30"), data
+
 LOCK = threading.Lock()
 
 
@@ -39,13 +57,15 @@ def request(path, body=None):
         with urllib.request.build_opener(NoRedirect).open(req, timeout=25) as response:
             return json.load(response)
     except urllib.error.HTTPError as e:
+        if e.code in (403, 404, 422) and "dry_run" in path:
+            raise HTTPException(422, "Model or settings unavailable for this API key. Try another model or resolution. No credits spent.") from None
         raise HTTPException(502, f"Magnific returned {e.code}. Check API permissions, balance and model access.") from None
     except (OSError, ValueError):
         raise HTTPException(502, "Magnific did not return a valid response.") from None
 
 
-def price(payload):
-    result = request(ENDPOINT + "?dry_run=true", payload)
+def price(payload, model):
+    result = request(endpoint(model) + "?dry_run=true", payload)
     credits = result.get("meta", {}).get("credits")
     if type(credits) not in (float, int) or not 0 <= credits <= 100000:
         raise HTTPException(502, "No confirmed price from Magnific. No generation submitted.")
@@ -62,6 +82,14 @@ def download(url, dest):
             if dst.tell() + len(chunk) > 80_000_000:
                 raise ValueError("Intro exceeds 80 MB")
             dst.write(chunk)
+    if dest.suffix == ".png":
+        from PIL import Image
+        with Image.open(dest) as im:
+            if im.width * im.height > 24000000 or abs(im.width / im.height - 9/16) > .02:
+                raise ValueError("Expected a portrait frame")
+            rgb = im.convert("RGB")
+        rgb.save(dest, format="PNG")
+        return
     info = qa.probe(str(dest))
     if not 3.99 <= info.duration_s <= 4.5 or info.width * 16 != info.height * 9:
         raise ValueError("Expected a four-second portrait clip")
@@ -81,23 +109,34 @@ class Intros:
                 created REAL, status TEXT, remote TEXT, drive_id TEXT)""")
             yield db
 
-    def quote(self, user, game, prompt, resolution):
+    def quote(self, user, game, prompt, resolution, model="kling-30", frame=None):
+        if not isinstance(model, str) or model not in (*VIDEOS, *IMAGES) or (frame and not isinstance(frame, str)):
+            raise HTTPException(400, "Invalid model or frame.")
         if resolution not in ("720p", "1080p") or not 1 <= len(prompt.strip()) <= 2400:
             raise HTTPException(400, "Choose 720p or 1080p and enter up to 2400 characters.")
-        payload = dict(prompt=prompt.strip(), resolution=resolution, duration=4,
-                       aspect_ratio="9:16", with_sound_effects=False)
-        credits = price(payload)
+        payload = dict(prompt=prompt.strip() + GUARD, aspect_ratio="9:16")
+        if model in VIDEOS:
+            payload.update(resolution=resolution, duration=4)
+            if model != "grok-imagine-video-1-5":
+                payload["with_sound_effects"] = False
+        if frame:
+            source = self.get(user, frame)
+            if (model not in VIDEOS or source["game"] != game or source["status"] != "ready"
+                    or unpack(source)[0] not in IMAGES):
+                raise HTTPException(400, "Choose a ready opening frame for this game.")
+            payload["references"] = [{"type": "start_frame", "creation_id": source["remote"]}]
+        credits = price(payload, model)
         key = secrets.token_hex(16)
         # Remove stale local previews on later use. Drive copies are never purged here.
         with LOCK, self.db() as db:
             cutoff = time.time() - 3*86400
-            for stale in db.execute("SELECT id FROM clips WHERE status='ready' AND created < ?", (cutoff,)):
+            for stale in db.execute("SELECT id,payload FROM clips WHERE status='ready' AND created < ?", (cutoff,)):
                 self.path(stale).unlink(missing_ok=True)
             db.execute("UPDATE clips SET status='expired' WHERE status='ready' AND created < ?", (cutoff,))
             db.execute("DELETE FROM clips WHERE status='quoted' AND created < ?", (time.time()-600,))
             db.execute("INSERT INTO clips VALUES(?,?,?,?,?,?,'quoted',NULL,NULL)",
-                       (key, user, game, json.dumps(payload), credits, time.time()))
-        return dict(id=key, credits=credits)
+                       (key, user, game, json.dumps(dict(payload, _model=model)), credits, time.time()))
+        return dict(id=key, credits=credits, model=model, image=model in IMAGES)
 
     def get(self, user, key):
         with self.db() as db:
@@ -117,8 +156,8 @@ class Intros:
         row = self.get(user, key)
         if row["status"] != "quoted":
             return self.summary(row)
-        payload = json.loads(row["payload"])
-        if time.time()-row["created"] > 300 or price(payload) != row["credits"]:
+        model, payload = unpack(row)
+        if time.time()-row["created"] > 300 or price(payload, model) != row["credits"]:
             raise HTTPException(409, "Price changed or expired. Get a new quote.")
         # Commit this claim before the outbound POST. Never retry an ambiguous charge.
         with self.db() as db:
@@ -126,7 +165,7 @@ class Intros:
             if not changed.rowcount:
                 raise HTTPException(409, "Already submitted. Check status.")
         try:
-            remote = request(ENDPOINT, payload)["data"][0]["creation_id"]
+            remote = request(endpoint(model), payload)["data"][0]["creation_id"]
             if not re.fullmatch(r"[A-Za-z0-9_-]+", remote):
                 raise ValueError
             self.update(key, "processing", remote=remote)
@@ -137,10 +176,11 @@ class Intros:
 
     @staticmethod
     def summary(row):
-        return {k: row[k] for k in ("id", "status", "drive_id", "game")}
+        model, _ = unpack(row)
+        return dict(model=model, image=model in IMAGES) | {k: row[k] for k in ("id", "status", "drive_id", "game")}
 
     def path(self, row):
-        return self.root / (row["id"] + ".mp4")
+        return self.root / (row["id"] + (".png" if unpack(row)[0] in IMAGES else ".mp4"))
 
     def poll(self, user, key):
         row = self.get(user, key)
@@ -158,7 +198,7 @@ class Intros:
                         download(data["url"], path)
                     except Exception:
                         path.unlink(missing_ok=True)
-                        raise HTTPException(502, "Could not verify the finished video. Check status again or open Magnific history.") from None
+                        raise HTTPException(502, "Could not verify the finished media. Check status again or open Magnific history.") from None
                     self.update(key, "ready")
         return self.summary(self.get(user, key))
 
@@ -167,7 +207,7 @@ class Intros:
             row = self.get(user, key)
             if row["status"] == "saved":
                 return self.summary(row)
-            if row["status"] != "ready":
+            if row["status"] != "ready" or unpack(row)[0] in IMAGES:
                 raise HTTPException(409, "Preview the finished clip first.")
             path = self.path(row)
             file_id = upload(row["game"], str(path), "AI-intro-" + key[:12] + ".mp4")

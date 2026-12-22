@@ -441,7 +441,7 @@ def _run_analysis(task_id: str, game: str, footage_id: str, brief: str, lang: st
 
 @app.get("/api/config")
 def config(user: str = Depends(current_user)):
-    return {"magnific": magnific.enabled(user), "ai": analysis.provider() is not None, "max_angles": angles_mod.MAX_ANGLES,
+    return {"videos": magnific.VIDEOS, "images": magnific.IMAGES, "magnific": magnific.enabled(user), "ai": analysis.provider() is not None, "max_angles": angles_mod.MAX_ANGLES,
             "default_angles": angles_mod.DEFAULT_ANGLE_COUNT}
 
 
@@ -515,7 +515,8 @@ def quote_intro(body: dict, user: str = Depends(intro_user)):
     game = body.get("game")
     if not any(g["id"] == game for g in games(user)):
         raise HTTPException(400, "Select an existing game.")
-    return intros.quote(user, game, str(body.get("prompt", "")), body.get("resolution"))
+    return intros.quote(user, game, str(body.get("prompt", "")), body.get("resolution"),
+                        body.get("model", "kling-30"), body.get("frame"))
 
 
 @app.post("/api/intros/{key}/submit")
@@ -533,7 +534,7 @@ def preview_intro(key: str, user: str = Depends(intro_user)):
     row = intros.get(user, key)
     if row["status"] != "ready" or not intros.path(row).is_file():
         raise HTTPException(404, "Preview unavailable")
-    return FileResponse(intros.path(row), media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
+    return FileResponse(intros.path(row), media_type="image/png" if intros.path(row).suffix == ".png" else "video/mp4", headers={"Cache-Control": "private, no-store"})
 
 
 @app.post("/api/intros/{key}/approve")

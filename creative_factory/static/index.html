@@ -113,13 +113,15 @@
   <nav id="nav" class="hidden">
     <button class="tab" data-view="new" aria-current="true">New creative</button>
     <button class="tab" data-view="jobs">Jobs</button>
-    <button class="tab" id="openChanges" aria-haspopup="dialog" aria-controls="changes">Changelog <span>v2.1</span></button>
+    <button class="tab" id="openChanges" aria-haspopup="dialog" aria-controls="changes">Changelog <span>v2.2</span></button>
   </nav>
   <span class="who" id="who"></span>
 </header>
 <dialog id="changes" aria-labelledby="changesTitle">
   <h2><span id="changesTitle">Changelog</span><button class="tab" id="closeChanges" autofocus>Close</button></h2>
   <!-- Add new releases first and update the version beside Changelog in the header. -->
+  <h3>v2.2 · Intro Studio</h3>
+  <p>Choose motion per angle, optionally generate a starting image, then preview and price the animation separately. Availability depends on your Magnific API key.</p>
   <h3>v2.1 · AI video intros</h3>
   <time datetime="2026-12-22">22 December 2026</time>
   <ul><li>Generate a four-second Kling clip from an angle idea when Magnific is enabled. Check the cost, preview the take and save it to Drive for reuse.</li>
@@ -211,14 +213,19 @@
         <select id="introId"></select>
         <p class="hint">Use Suggest with AI for teaser copy or upload a finished AI clip under Footage and select it here. Clips play muted for four seconds and replace the teaser text.</p>
         <details id="studio" class="hidden">
-          <summary>Generate an AI intro · Kling 3.0</summary>
-          <p class="hint">4 seconds · 9:16 · silent. Only the scene description goes to Magnific. Each new take costs credits.</p>
+          <summary>AI Intro Studio</summary>
+          <p class="hint">4 seconds · 9:16 · silent. Keep lettering out of the scene. Use the voiceover and packshot for exact copy. Check API availability and credits before each step.</p>
+          <label for="imageModel">Opening image</label><select id="imageModel"><option value="">Skip · text to video</option></select>
+          <img id="still" hidden style="max-height:240px" alt="Opening frame">
+          <div class="actions"><button type="button" class="btn ghost" id="quoteFrame" hidden>Price a new image</button></div>
+          <label for="videoModel">Motion model</label><select id="videoModel"></select>
+          <p class="hint">Image and video are billed separately. If a model is unavailable, choose another.</p>
           <label for="scene">Scene and camera movement</label>
           <textarea id="scene" rows="5" maxlength="2400" placeholder="Two tropical fish chase a shimmering bubble. Push through it until turquoise fills the frame."></textarea>
           <div class="actions">
             <button type="button" class="btn ghost" id="idea">Use angle idea</button>
             <select aria-label="Intro resolution" id="quality" style="width:auto"><option>1080p</option><option>720p</option></select>
-            <button type="button" class="btn" id="quoteIntro">Check price</button>
+            <button type="button" class="btn" id="quoteIntro">Check video price</button>
           </div>
           <p id="clipStatus" role="status"></p>
           <video id="clipPlayer" controls muted playsinline hidden></video>
@@ -333,7 +340,7 @@ async function loadGames(selectId) {
 }
 async function pickGame(g, manual = '') {
   if (g?.id !== state.game?.id) {
-    for (const a of state.angles) Object.assign(a, {clip:null, scene:'', visual:'', intro_id:'', intro_voice:'', clipNote:''});
+    for (const a of state.angles) Object.assign(a, {clip:null, frame:null, scene:'', visual:'', intro_id:'', intro_voice:'', clipNote:''});
     $('#introId').value = ''; $('#introVoice').value = '';
   }
   state.game = g || null; state.logo = state.bg = state.footageId = null;
@@ -512,6 +519,12 @@ function clipKey(a) {
 function clipView(a) {
   if (!a || a !== cur()) return;
   const c = a.clip || {}, pending = ['processing', 'submitting'].includes(c.status);
+  $('#videoModel').value = a.videoModel || 'grok-imagine-video-1-5';
+  $('#imageModel').value = a.imageModel || '';
+  $('#quoteFrame').hidden = !a.imageModel;
+  $('#still').hidden = !a.frame;
+  if (a.frame) $('#still').src = '/api/intros/' + a.frame + '/preview';
+  else $('#still').removeAttribute('src');
   $('#scene').value = a.scene || '';
   $('#quality').value = a.quality || '1080p';
   $('#introVoice').value = a.intro_voice || '';
@@ -520,7 +533,8 @@ function clipView(a) {
   $('#buyIntro').textContent = 'Generate · ' + c.credits + ' credits';
   $('#refreshIntro').hidden = !pending;
   $('#useIntro').hidden = c.status !== 'ready';
-  for (const id of ['scene','quality','quoteIntro','idea']) $('#'+id).disabled = !!a.busy || pending;
+  for (const id of ['scene','quality','quoteIntro','idea','imageModel','videoModel','quoteFrame']) $('#'+id).disabled = !!a.busy || pending;
+  if (a.imageModel && !a.frame) $('#quoteIntro').disabled = true;
   for (const id of ['buyIntro','refreshIntro','useIntro']) $('#'+id).disabled = !!a.busy;
   const video = $('#clipPlayer');
   video.hidden = c.status !== 'ready';
@@ -533,10 +547,14 @@ function clipView(a) {
 }
 function clipChanged() {
   const a = cur();
+  a.videoModel = $('#videoModel').value;
+  if ((a.imageModel || '') !== $('#imageModel').value) a.frame = null;
+  a.imageModel = $('#imageModel').value;
   a.scene = $('#scene').value; a.quality = $('#quality').value;
   if (a.clip?.status === 'quoted') { a.clip = null; a.clipNote = ''; clipView(a); }
 }
 $('#scene').oninput = $('#quality').onchange = clipChanged;
+$('#videoModel').onchange = $('#imageModel').onchange = () => { clipChanged(); clipView(cur()); };
 $('#introVoice').oninput = () => { cur().intro_voice = $('#introVoice').value; };
 function sceneIdea(a) {
   const idea = a.visual || $('#brief').value.trim() || a.hook;
@@ -552,18 +570,20 @@ function resumeClip(a) {
 async function clipAction(action, a = cur()) {
   if (a.busy || !state.game) return;
   const game = state.game.id, key = clipKey(a), old = a.clip;
-  if (action === 'quote' && old?.status === 'ready' && !confirm('Replace this preview? Save it first to keep it in Drive.')) return;
-  if (action === 'submit' && !confirm('Spend ' + old.credits + ' Magnific credits on one four-second clip?')) return;
+  if (['quote','frame'].includes(action) && old?.status === 'ready' && !confirm('Replace this preview? Save it first to keep it in Drive.')) return;
+  if (action === 'submit' && !confirm('Spend ' + old.credits + ' Magnific credits on one ' + (old.image ? 'image' : 'four-second clip') + '?')) return;
   a.busy = true;
   if (action !== 'refresh') a.clipNote = 'Working…';
   clipView(a);
   try {
-    if (action === 'quote') {
-      const q = await clipPost('quote', {game, prompt:a.scene || '', resolution:a.quality || '1080p'});
+    if (action === 'quote' || action === 'frame') {
+      const still = action === 'frame';
+      const model = still ? a.imageModel : a.videoModel || 'grok-imagine-video-1-5';
+      const q = await clipPost('quote', {game, model, frame:still ? null : a.frame, prompt:(still && a.scene ? 'Opening still before the action. ' : '') + (a.scene || ''), resolution:a.quality || '1080p'});
       if (state.game?.id !== game) return;
       a.polls = 0;
       a.clip = {...q, status:'quoted'};
-      a.clipNote = 'Quote valid for five minutes. No credits spent yet.';
+      a.clipNote = (still ? 'Image · ' : 'Video · ') + model + ' · Quote valid for five minutes. No credits spent yet.';
       localStorage.removeItem(key);
     } else {
       if (action === 'submit') {
@@ -592,6 +612,11 @@ async function clipAction(action, a = cur()) {
         if ((a.polls = (a.polls || 0) + 1) < 90)
           setTimeout(() => { if (a.clip === result && state.game?.id === game && state.angles.includes(a)) clipAction('refresh',a); }, 8000);
         else a.clipNote = 'Still pending. Check Magnific history before starting another take.';
+      } else if (result.status === 'ready' && result.image) {
+        a.imageModel = result.model;
+        a.frame = result.id;
+        a.clip = null;
+        a.clipNote = 'Review the opening image. Check video price to animate it or price another image.';
       } else if (result.status === 'ready') {
         a.clipNote = 'Preview this take. Approve it to replace the selected intro.';
       } else {
@@ -606,7 +631,7 @@ async function clipAction(action, a = cur()) {
     if (action === 'refresh' && e.message === 'Intro not found') { a.clip = null; localStorage.removeItem(key); }
   } finally { a.busy = false; clipView(a); }
 }
-for (const [id, action] of Object.entries({quoteIntro:'quote',buyIntro:'submit',refreshIntro:'refresh',useIntro:'approve'}))
+for (const [id, action] of Object.entries({quoteFrame:'frame',quoteIntro:'quote',buyIntro:'submit',refreshIntro:'refresh',useIntro:'approve'}))
   $('#'+id).onclick = () => clipAction(action);
 
 // ---- AI suggestion ----------------------------------------------------------------
@@ -826,7 +851,9 @@ $$('.tab[data-view]').forEach(t => t.onclick = () => view(t.dataset.view));
     $('#who').textContent = (await me.json()).user; $('#nav').classList.remove('hidden');
     state.angles = [newAngle(1)]; state.angles.push(newAngle(2, state.angles[0]), newAngle(3, state.angles[0])); renderAngleTabs(); loadForm();
     renderSteps(); view('new');
-    const cfg = await api('/api/config'); state.aiOn = cfg.ai; state.magnific = cfg.magnific; $('#studio').classList.toggle('hidden', !cfg.magnific);
+    const cfg = await api('/api/config'); for (const [id, models] of [['videoModel',cfg.videos],['imageModel',cfg.images]])
+      for (const [value,label] of Object.entries(models || {})) $('#'+id).add(new Option(label,value));
+    state.aiOn = cfg.ai; state.magnific = cfg.magnific; $('#studio').classList.toggle('hidden', !cfg.magnific);
     if (!cfg.ai) { $('#aiRun').disabled = true; $('#aiMsg').textContent = 'AI suggestions are switched off on this server (no AI provider configured). Fill the fields by hand.'; }
     await Promise.all([loadGames(), loadVoices()]);
   } catch (e) { console.error(e); }

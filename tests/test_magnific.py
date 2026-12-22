@@ -20,7 +20,7 @@ class IntroTests(unittest.TestCase):
     def test_payload(self):
         url, payload = self.api.call_args.args
         self.assertTrue(url.endswith('kling-30?dry_run=true'))
-        self.assertEqual(payload, dict(prompt='Diving into a bubble', duration=4, aspect_ratio='9:16',
+        self.assertEqual(payload, dict(prompt='Diving into a bubble' + m.GUARD, duration=4, aspect_ratio='9:16',
                                        resolution='1080p', with_sound_effects=False))
 
     def test_changed_price_and_owner(self):
@@ -68,3 +68,25 @@ class IntroTests(unittest.TestCase):
             _, words = p.build_audio(spec,'.',35,'ignored',lambda _:None)
         self.assertEqual([round(w[1],2) for w in words], [0.25,5.05,14.0])
         self.assertEqual(len(spec.lines), 2)
+
+    def test_frame_then_motion(self):
+        key = self.service.quote('me','game','fish','1080p','gpt-2')['id']
+        self.assertEqual(self.api.call_args.args[0], '/images/generate/gpt-2?dry_run=true')
+        self.service.update(key, 'ready', remote='frame1')
+        with self.assertRaises(HTTPException):
+            self.service.approve('me',key,Mock())
+        for user, game in [('other','game'), ('me','other')]:
+            with self.assertRaises(HTTPException):
+                self.service.quote(user,game,'pan','720p','kling-30',key)
+        model = 'grok-imagine-video-1-5'
+        q = self.service.quote('me','game','pan','720p',model,key)
+        path, body = self.api.call_args.args
+        self.assertEqual(body['references'][0]['creation_id'], 'frame1')
+        self.api.side_effect = [self.quote, {'data':[{'creation_id':'take'}]}]
+        self.service.submit('me', q['id'])
+        self.assertEqual(self.api.call_args.args, ('/videos/generate/'+model, body))
+
+    def test_unknown_model(self):
+        with self.assertRaises(HTTPException):
+            self.service.quote('me','game','pan','720p','../foo')
+        self.assertEqual(self.api.call_count, 1)
