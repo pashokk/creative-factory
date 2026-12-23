@@ -36,10 +36,11 @@ FIELDS = tuple(DEFAULTS)
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _MAX = {"title": 40, "tagline": 70, "cta": 20}
 # vertical positions (fraction of the frame height) and icon size (fraction of width for 9:16, of height otherwise)
+# The foreground stays inside the unobstructed band of each Drive mask.
 LAYOUT = {
-    "9x16": dict(icon=0.17, icon_size=0.46, by="w", title=0.50, tagline=0.57, cta=0.74),
-    "4x5": dict(icon=0.10, icon_size=0.30, by="h", title=0.54, tagline=0.63, cta=0.78),
-    "16x9": dict(icon=0.06, icon_size=0.34, by="h", title=0.55, tagline=0.67, cta=0.86),
+    "9x16": dict(icon=.177, icon_size=.19, by="h", title=.414, tagline=.473, cta=.558),
+    "4x5": dict(icon=.175, icon_size=.18, by="h", title=.403, tagline=.464, cta=.552),
+    "16x9": dict(icon=.18, icon_size=.195, by="h", title=.428, tagline=.505, cta=.602),
 }
 
 
@@ -103,6 +104,8 @@ def render_image(spec: dict, w: int, h: int, ratio: str, icon_path: Optional[str
         img = _cover(Image.open(bg_path).convert("RGB"), w, h)
     else:
         img = Image.new("RGB", (w, h), _rgb(spec["background"]))
+    cx = round(w * (.47 if w > h else .433))
+    usable = int(w * (.80 if w > h else .71))
     d = ImageDraw.Draw(img)
     if icon_path:
         icon = Image.open(icon_path).convert("RGBA")
@@ -114,22 +117,23 @@ def render_image(spec: dict, w: int, h: int, ratio: str, icon_path: Optional[str
         mask = Image.new("L", icon.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle([0, 0, *icon.size], int(size * 0.22), fill=255)
         alpha = Image.composite(icon.getchannel("A"), Image.new("L", icon.size, 0), mask)
-        img.paste(icon.convert("RGB"), ((w - size) // 2, int(h * L["icon"])), alpha)
+        img.paste(icon.convert("RGB"), (cx - size // 2, int(h * L["icon"])), alpha)
     text = _rgb(spec["text_color"])
     if spec["title"]:
-        font = _fit_font(d, spec["title"], int(w * 0.86), int(min(w, h) * 0.115), 36)
-        d.text((w / 2, h * L["title"]), spec["title"], font=font, fill=text, anchor="mm")
+        font = _fit_font(d, spec["title"], usable, int(h*.063), 3)
+        d.text((cx, h * L["title"]), spec["title"], font=font, fill=text, anchor="mm")
     if spec["tagline"]:
-        font = _fit_font(d, spec["tagline"], int(w * 0.84), int(min(w, h) * 0.058), 24)
-        d.text((w / 2, h * L["tagline"]), spec["tagline"], font=font, fill=text, anchor="mm")
+        font = _fit_font(d, spec["tagline"], usable, int(h*.036), 3)
+        d.text((cx, h * L["tagline"]), spec["tagline"], font=font, fill=text, anchor="mm")
     if spec["cta"]:
-        bh = int(min(w, h) * (0.12 if w > h else 0.15))
+        bh = int(h*.08)
         font = _font(int(bh * 0.44))
         bw = max(int(w * 0.5), int(d.textlength(spec["cta"], font=font)) + bh)
-        bw = min(bw, int(w * 0.9))
-        x0, y0 = (w - bw) // 2, int(h * L["cta"] - bh / 2)
+        bw = min(bw, usable)
+        font = _fit_font(d, spec["cta"], bw - bh//2, int(bh*.44), 3)
+        x0, y0 = cx - bw // 2, int(h * L["cta"] - bh / 2)
         d.rounded_rectangle([x0, y0, x0 + bw, y0 + bh], bh // 2, fill=_rgb(spec["cta_color"]))
-        d.text((w / 2, y0 + bh / 2 - 1), spec["cta"], font=font, fill=(255, 255, 255), anchor="mm")
+        d.text((cx, y0 + bh / 2 - 1), spec["cta"], font=font, fill=(255, 255, 255), anchor="mm")
     return img
 
 

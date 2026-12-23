@@ -74,7 +74,7 @@ def _sign(e: dict, i: int, w: int, h: int, fps: int) -> tuple[str, str]:
     """Road-sign style badge (octagon like STOP, or circle) with text, popping in."""
     start, end = _window(e)
     r, g, b = _hex(e.get("color", "#d7191f"))
-    size = int(min(w, h) * float(e.get("size", 0.5))) // 2 * 2
+    size = int(min(w, h) * min(.43,float(e.get("size", 0.5)))) // 2 * 2
     text = _text(e.get("text", "FAIL"))
     shape = e.get("shape", "octagon")
     if shape not in ("octagon", "circle"):
@@ -90,6 +90,7 @@ def _sign(e: dict, i: int, w: int, h: int, fps: int) -> tuple[str, str]:
     cover = f"clip(({ring_out}-{d})*{c}*0.7,0,1)"  # anti-aliased outer edge
     white = f"if(gt({d},{ring_in}),255,0)"
     fs = int(size * (0.30 if len(e.get("text", "FAIL")) <= 5 else 0.20))
+    fs = min(fs, int(size*.78/max(1,len(e.get("text","FAIL")))))
     pop = f"{size}*(1+0.3*exp(-9*t))"
     fade = min(0.15, (end - start) / 2)
     chain = (
@@ -100,7 +101,7 @@ def _sign(e: dict, i: int, w: int, h: int, fps: int) -> tuple[str, str]:
         f"fade=t=in:st=0:d={fade}:alpha=1,fade=t=out:st={end - start - fade}:d={fade}:alpha=1,"
         f"scale=w='{pop}':h='{pop}':eval=frame,setpts=PTS+{start}/TB[g{i}]"
     )
-    y = float(e.get("y", 0.45))
+    y = max(.35, min(.45, float(e.get("y", .4))))
     return chain, f"overlay=x=(W-w)/2:y=H*{y}-h/2:eof_action=pass:format=auto"
 
 
@@ -108,8 +109,9 @@ def _text_tile(e: dict, i: int, w: int, h: int, fps: int) -> tuple[str, str]:
     """Caption tile: a rounded-feel dark band with text, at top, middle or bottom."""
     start, end = _window(e)
     text = _text(e["text"])
-    pos = {"top": 0.14, "middle": 0.5, "bottom": 0.78}[e.get("position", "bottom")]
+    pos = {"top": 0.23, "middle": 0.39, "bottom": 0.48}[e.get("position", "bottom")]
     fs = int(min(w, h) * float(e.get("size", 0.07)))
+    fs = min(fs, int(h * .055), int(w * .65 / max(1,len(e["text"]))))
     pad = int(fs * 0.5)
     bg_r, bg_g, bg_b = _hex(e.get("bg", "#000000"))
     opacity = float(e.get("opacity", 0.7))
@@ -118,7 +120,7 @@ def _text_tile(e: dict, i: int, w: int, h: int, fps: int) -> tuple[str, str]:
     chain = (
         f"color=c=0x{bg_r:02x}{bg_g:02x}{bg_b:02x}@{opacity}:s={w}x{th}:r={fps}:d={end - start},format=rgba,"
         f"drawtext=fontfile={_font()}:text='{text}':fontcolor={e.get('color', '#ffffff')}:fontsize={fs}:"
-        f"x=(w-text_w)/2:y=(h-text_h)/2,"
+        f"x=w*.433-text_w/2:y=(h-text_h)/2,"
         f"fade=t=in:st=0:d={fade}:alpha=1,fade=t=out:st={end - start - fade}:d={fade}:alpha=1,"
         f"setpts=PTS+{start}/TB[g{i}]"
     )

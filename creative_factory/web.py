@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import magnific, analysis, angles as angles_mod, elevenlabs, naming, packshot, qa
+from . import destinations, magnific, analysis, angles as angles_mod, elevenlabs, naming, packshot, qa
 from .auth import AuthError, GoogleAuth
 from .drive import FOLDER, Drive
 from .draft import SHARED, DraftError, DraftStore
@@ -158,11 +158,29 @@ def create_game(name: str = Form(...), user: str = Depends(current_user)):
     return {"id": gid, "name": name}
 
 
+def checked_game(game_id, user):
+    for g in games(user):
+        if g["id"] == game_id:
+            return g["name"]
+    raise HTTPException(400, "Select a game from Drive.")
+
+
+@app.get("/api/games/{game_id}/concepts")
+def concepts(game_id: str, folder: str = "", user: str = Depends(current_user)):
+    checked_game(game_id, user)
+    try:
+        if folder:
+            return destinations.resolve(drive, game_id, folder)
+        return destinations.folders(drive, game_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/prefix")
-def prefix_preview(game: str, manual: str = "", user: str = Depends(current_user)):
+def prefix_preview(game: str, manual: str = "", user: str = Depends(current_user), number: int | None = None):
     try:
         manual_prefix = naming.validate_manual_prefix(manual) if manual else None
-        prefix, cid = registry.peek(game, manual_prefix)
+        prefix, cid = registry.peek(game, manual_prefix, number)
     except ValueError as e:
         return {"needs_manual": True, "suggestion": naming.suggest_prefix(game), "message": str(e)}
     return {"needs_manual": False, "prefix": prefix, "next_id": f"{prefix}{cid:03d}"}
@@ -250,6 +268,9 @@ def create_job(spec: dict, user: str = Depends(current_user)):
             raise HTTPException(400, str(e))
     elif spec.get("packshots"):
         raise HTTPException(400, "packshots are only accepted with angles")
+    if spec.get("destination_id") or spec.get("manual_id") is not None or spec.get("manual_prefix"):
+        if checked_game(spec["game_folder_id"], user) != spec["game"]:
+            raise HTTPException(400, "Game and Drive folder do not match.")
     parsed = JobSpec(**spec)
     problems = validate(parsed)
     if problems:

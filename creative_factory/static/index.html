@@ -113,13 +113,15 @@
   <nav id="nav" class="hidden">
     <button class="tab" data-view="new" aria-current="true">New creative</button>
     <button class="tab" data-view="jobs">Jobs</button>
-    <button class="tab" id="openChanges" aria-haspopup="dialog" aria-controls="changes">Changelog <span>v2.3</span></button>
+    <button class="tab" id="openChanges" aria-haspopup="dialog" aria-controls="changes">Changelog <span>v2.3.1</span></button>
   </nav>
   <span class="who" id="who"></span>
 </header>
 <dialog id="changes" aria-labelledby="changesTitle">
   <h2><span id="changesTitle">Changelog</span><button class="tab" id="closeChanges" autofocus>Close</button></h2>
   <!-- Add new releases first and update the version beside Changelog in the header. -->
+  <h3>v2.3.1 · Variations and delivery</h3>
+  <p>Continue an existing Drive concept or edit naming for a new one. Lemon or Gem uses LG. Continuous narration balances pauses using the recorded speech. Captions and branding follow ad safe zones. Upload confirmations list saved files.</p>
   <h3>v2.3 · Creative Director</h3>
   <p>Choose an available planner and editing intensity. Review suggested moments, adjust zoom positions and customize border colors before rendering.</p>
   <h3>v2.2 · Intro Studio</h3>
@@ -157,10 +159,18 @@
         <label for="newGameName">New game name</label>
         <div class="row"><input type="text" id="newGameName" placeholder="Word Cipher"><button class="btn" id="newGameBtn" type="button" style="flex:0 0 auto">Create</button></div>
       </div>
-      <div id="prefixBox"></div>
+      <label for="destination">Save to Drive</label>
+      <select id="destination"><option value="">New concept</option></select>
+      <p class="hint" id="folderHint" role="status"></p>
+      <div id="newNaming" class="grid">
+        <div><label for="manualPrefix">Prefix override</label><input id="manualPrefix" type="text" placeholder="Automatic" maxlength="2"></div>
+        <div><label for="manualId">Creative ID</label><input id="manualId" type="number" min="1" max="999" placeholder="Next available"></div>
+      </div>
+      <label for="firstVersion">Starting version</label><input id="firstVersion" type="number" min="1" max="99999" placeholder="Automatic · v1">
+      <div id="prefixBox" role="status"></div>
       <label for="concept">Concept name</label>
       <input type="text" id="concept" placeholder="Hidden Phrase" maxlength="40">
-      <p class="hint">Words only; becomes the folder name, e.g. <code>WC[001]_Hidden_Phrase_(29.10.26)</code>.</p>
+      <p class="hint">For new concepts this becomes the folder name, e.g. <code>WC[001]_Hidden_Phrase_(29.10.26)</code>.</p>
       <div class="actions"><button class="btn" data-next>Next: assets</button></div>
     </section>
 
@@ -172,7 +182,7 @@
         <div><label>End card background (optional)</label><input type="file" id="upBg" accept=".png,.jpg,.jpeg,.webp"></div>
         <div><label>Gameplay footage</label><input type="file" id="upFootage" accept=".mp4,.mov"></div>
       </div>
-      <div class="actions"><button class="btn ghost" id="uploadBtn" type="button">Upload selected</button><span id="uploadMsg" class="hint" style="margin:0"></span></div>
+      <div class="actions"><button class="btn ghost" id="uploadBtn" type="button">Upload selected</button></div><div role="status" aria-live="polite" id="uploadMsg"></div>
       <label>Logo</label><ul class="files" id="logoList"></ul>
       <label>End card background</label><ul class="files" id="bgList"></ul>
       <p class="hint" style="margin-top:6px">A clean background has no logo, title or arrow on it; those are drawn on top. Without one, a plain gradient is used.</p>
@@ -248,6 +258,9 @@
       </div>
       <label for="hook">Hook text</label>
       <textarea id="hook" placeholder="Can you crack&#10;the hidden phrase?"></textarea>
+      <label><input id="dense" type="checkbox" checked> Continuous narration · all angles</label>
+      <p class="hint">Timing adjusts to recorded speech. Gaps over 2.5 seconds stop export. Uncheck to keep manual timestamps.</p>
+      <p id="voiceHint" role="status"></p>
       <label>Voiceover lines <span class="hint" style="font-weight:400">(start second in gameplay. In soft launch, finish before the packshot)</span></label>
       <div id="vo"></div>
       <div class="actions"><button class="btn ghost" id="addLine" type="button">Add line</button><button class="btn ghost" id="spread" type="button">Spread evenly</button></div>
@@ -283,7 +296,7 @@
       <h2>5. Review and render</h2>
       <div id="review"></div>
       <div id="problems"></div>
-      <div class="actions"><button class="btn ghost" data-prev>Back</button><button class="btn" id="render">Render and upload to Drive</button></div>
+      <div class="actions"><button class="btn ghost" data-prev>Back</button><button class="btn" id="render">Render · auto-save to Drive</button><button id="again" class="btn ghost hidden" type="button">Prepare another render</button></div>
       <div id="jobView"></div>
     </section>
   </div>
@@ -314,7 +327,7 @@ const STEPS = ['Game', 'Assets', 'Creative', 'Packshot', 'Render'];
 function renderSteps() {
   const bar = $('#steps'); bar.replaceChildren();
   STEPS.forEach((name, i) => bar.append(el('button', { className: 'step' + (i < state.step ? ' done' : ''), textContent: `${i + 1}. ${name}`,
-    onclick: () => { if (i <= state.step || canEnter(i)) go(i); } })));
+    onclick: () => { if (i===0 || (prefixOk() && canEnter(i))) go(i); } })));
   bar.children[state.step].setAttribute('aria-current', 'true');
   $$('section[data-step]').forEach(s => s.classList.toggle('hidden', +s.dataset.step !== state.step));
 }
@@ -348,20 +361,70 @@ async function pickGame(g, manual = '') {
     for (const a of state.angles) Object.assign(a, {clip:null, frame:null, scene:'', visual:'', intro_id:'', intro_voice:'', clipNote:''});
     $('#introId').value = ''; $('#introVoice').value = '';
   }
+  ++namingRequest; clearTimeout(state.namingTimer);
   state.game = g || null; state.logo = state.bg = state.footageId = null;
-  const box = $('#prefixBox'); box.replaceChildren();
+  if (!state.rendering) { state.finished=false; $('#again').classList.add('hidden'); $('#jobView').replaceChildren(); }
+  state.draft = state.prefix = state.dest = null;
+  $('#prefixBox').replaceChildren();
+  $('#destination').replaceChildren(new Option('New concept',''));
+  $('#uploadMsg').textContent = ''; $('#uploadMsg').className = '';
+  for (const id of ['manualPrefix','manualId','firstVersion','concept']) $('#'+id).value = '';
+  $('#concept').readOnly = false;
+  $('#newNaming').classList.remove('hidden');
+  $('#firstVersion').placeholder = 'Automatic · v1';
+  $('#folderHint').textContent = '';
   if (!g) return;
-  const p = await api(`/api/prefix?game=${encodeURIComponent(g.name)}&manual=${encodeURIComponent(manual)}`);
-  state.prefix = p;
-  if (p.needs_manual) {
-    box.append(el('div', { className: 'note warn', textContent: `This name does not give a clear two-letter prefix. Type a two-letter abbreviation${p.suggestion ? ` (suggestion: ${p.suggestion})` : ''}.` }),
-      el('input', { type: 'text', maxLength: 2, placeholder: p.suggestion || 'XY', value: manual, oninput: e => { if (e.target.value.length === 2) pickGame(g, e.target.value); } }));
-  } else {
-    box.append(el('div', { className: 'note ok', textContent: `Next creative id: ${p.next_id}` }));
-  }
-  state.manual = manual;
   loadAssets();
+  updateNaming();
+  $('#folderHint').textContent = 'Looking for previous concepts…';
+  try {
+    const folders = await api('/api/games/'+g.id+'/concepts');
+    if (state.game !== g) return;
+    for (const f of folders) $('#destination').add(new Option(f.label,f.id));
+    $('#folderHint').textContent = folders.length ? 'Select a folder to add variations. Existing files stay in place.' : 'No previous numbered folders found.';
+  } catch (e) { if (state.game === g) $('#folderHint').textContent = e.message; }
 }
+let namingRequest = 0;
+async function updateNaming() {
+  const g = state.game, n = ++namingRequest;
+  if (!g) return;
+  const folder = $('#destination').value, box = $('#prefixBox');
+  state.prefix = state.dest = null;
+  box.className = 'note'; box.textContent = 'Checking naming…';
+  $('#newNaming').classList.toggle('hidden', !!folder);
+  $('#concept').readOnly = !!folder;
+  try {
+    const manual = folder ? '' : $('#manualPrefix').value.trim().toUpperCase();
+    const number = folder ? '' : $('#manualId').value;
+    if (manual && !/^[A-Z]{2}$/.test(manual)) throw Error('Enter two letters A–Z.');
+    const data = await api(folder ? '/api/games/'+g.id+'/concepts?folder='+encodeURIComponent(folder)
+      : '/api/prefix?game='+encodeURIComponent(g.name)+'&manual='+manual+(number?'&number='+encodeURIComponent(number):''));
+    if (state.game !== g || n !== namingRequest) return;
+    if (data.needs_manual) throw Error(data.message);
+    if (folder) {
+      state.dest = data;
+      $('#concept').value = data.name;
+    }
+    const min = data.next_version || 1;
+    $('#firstVersion').placeholder = 'Automatic · v'+min;
+    const first = +($('#firstVersion').value || min);
+    if (!Number.isInteger(first) || first<min || first>99999) throw Error('Choose version '+min+' or higher.');
+    state.manual = manual;
+    state.prefix = {next_id:folder ? data.prefix+String(data.number).padStart(3,'0') : data.next_id};
+    renderAngleTabs();
+    box.className = 'note ok'; box.textContent = 'First export · '+state.prefix.next_id+'_v'+first+'_<ratio>_<duration>s_<language>.mp4';
+  } catch(e) {
+    if (n===namingRequest && state.game===g) { box.className='note warn'; box.textContent=e.message; }
+  }
+}
+$('#destination').onchange = () => {
+  $('#concept').value = $('#firstVersion').value = '';
+  updateNaming();
+};
+for (const id of ['manualPrefix','manualId','firstVersion']) $('#'+id).oninput = () => {
+  ++namingRequest; state.prefix = null; $('#prefixBox').textContent = 'Checking naming…';
+  clearTimeout(state.namingTimer); state.namingTimer=setTimeout(updateNaming,450);
+};
 $('#newGameToggle').onclick = () => $('#newGame').classList.toggle('hidden');
 $('#newGameBtn').onclick = async () => {
   const fd = new FormData(); fd.append('name', $('#newGameName').value);
@@ -372,7 +435,9 @@ $('#newGameBtn').onclick = async () => {
 // ---- assets --------------------------------------------------------------
 async function loadAssets() {
   if (!state.game) return;
-  const r = await api(`/api/games/${state.game.id}/assets`);
+  const game = state.game;
+  const r = await api(`/api/games/${game.id}/assets`);
+  if (game !== state.game) return;
   state.assets = r.assets; state.footage = r.footage;
   for (const a of state.angles) if (!r.footage.some(f => f.id === a.intro_id)) a.intro_id = '';
   const logos = r.assets.filter(a => a.role === 'logo'), bgs = r.assets.filter(a => a.role === 'endcard_bg');
@@ -402,19 +467,29 @@ $('#uploadBtn').onclick = async () => {
   if (!state.game) return alert('Choose a game first.');
   const jobs = [['upLogo', 'logo'], ['upBg', 'endcard_bg'], ['upFootage', 'footage']].filter(([id]) => $('#' + id).files[0]);
   if (!jobs.length) return;
+  const saved=[], game = state.game;
   $('#uploadBtn').disabled = true;
+  $('#uploadMsg').className='note';
   try {
     for (const [id, kind] of jobs) {
-      $('#uploadMsg').textContent = `Uploading ${$('#' + id).files[0].name} to Drive…`;
+      if (state.game!==game) return;
+      $('#uploadMsg').textContent = saved.map(name=>'✓ '+name).join(' · ') + ` Uploading ${$('#' + id).files[0].name} to Drive…`;
       const fd = new FormData(); fd.append('kind', kind); fd.append('file', $('#' + id).files[0]);
       const up = await api(`/api/games/${state.game.id}/assets`, { method: 'POST', body: fd });
+      if (state.game!==game) return;
+      saved.push(up.name);
       if (kind === 'logo') state.logo = up.id; if (kind === 'endcard_bg') state.bg = up.id; if (kind === 'footage') state.footageId = up.id;
       $('#' + id).value = '';
     }
-    $('#uploadMsg').textContent = 'Uploaded.';
+    $('#uploadMsg').className='note ok';
+    $('#uploadMsg').textContent='✓ Saved to Google Drive and selected · '+saved.join(' · ');
     await loadAssets();
-  } catch (e) { $('#uploadMsg').textContent = ''; alert(e.message); }
-  $('#uploadBtn').disabled = false;
+  } catch(e) {
+    if (state.game===game) {
+      $('#uploadMsg').className='note warn';
+      $('#uploadMsg').textContent=(saved.length?'✓ Saved to Drive · '+saved.join(' · ')+'. ':'')+e.message;
+    }
+  } finally { $('#uploadBtn').disabled=false; }
 };
 
 // ---- creative: angles ----------------------------------------------------
@@ -456,9 +531,10 @@ function saveForm() {
   a.crop_top_pct = +$('#cropTop').value; a.crop_bottom_pct = +$('#cropBottom').value; a.hook = $('#hook').value;
   a.music_prompt = $('#music').value; a.voice_id = $('#voice').value || a.voice_id; a.lines = state.lines;
 }
+function outputVersion(v) { return v - 1 + (+$('#firstVersion').value || state.dest?.next_version || 1); }
 function renderAngleTabs() {
   const box = $('#angleTabs'); box.replaceChildren();
-  state.angles.forEach((a, i) => box.append(el('button', { className: 'atab', type: 'button', textContent: `_v${i + 1}  ${a.name}`,
+  state.angles.forEach((a, i) => box.append(el('button', { className: 'atab', type: 'button', textContent: `_v${outputVersion(i+1)}  ${a.name}`,
     onclick: () => { saveForm(); state.cur = i; loadForm(); renderAngleTabs(); } })));
   box.children[state.cur].setAttribute('aria-current', 'true');
   $$('input[name=angleCount]').forEach(r => r.checked = +r.value === state.angles.length);
@@ -477,12 +553,21 @@ $$('input[name=angleCount]').forEach(r => r.onchange = () => setAngleCount(+r.va
 
 // ---- creative: voiceover lines, effects -------------------------------------------
 function lineRow(line, i) {
-  const start = el('input', { type: 'number', min: 0, step: 0.5, value: line.start, title: 'Start second', oninput: e => { state.lines[i].start = +e.target.value; } });
-  const text = el('textarea', { value: line.text, placeholder: i === 0 ? "Think you're good at word puzzles? …" : 'Next line…', oninput: e => { state.lines[i].text = e.target.value; } });
+  const start = el('input', { disabled:$('#dense').checked, type: 'number', min: 0, step: 0.5, value: line.start, title: 'Start second', oninput: e => { state.lines[i].start = +e.target.value; } });
+  const text = el('textarea', { value: line.text, placeholder: i === 0 ? "Think you're good at word puzzles? …" : 'Next line…', oninput: e => { state.lines[i].text = e.target.value; voiceHint(); } });
   const del = el('button', { className: 'btn ghost', type: 'button', textContent: '✕', title: 'Remove line', onclick: () => { state.lines.splice(i, 1); renderLines(); } });
   return el('div', { className: 'vo' }, start, text, del);
 }
-function renderLines() { const box = $('#vo'); box.replaceChildren(...state.lines.map(lineRow)); }
+function voiceHint() {
+  const count = state.lines.reduce((n,l)=>n+(l.text.match(/\S+/g)||[]).length,0);
+  const target = Math.round((+$('#trimLen').value||26)*2);
+  $('#voiceHint').textContent = $('#dense').checked ? count+' words · aim for about '+target+' across 6–12 lines. '+(count<target*.75?'Add copy to avoid long pauses.':'') : '';
+  $('#voiceHint').className = $('#dense').checked && count<target*.75?'note warn':'hint';
+  $('#spread').disabled = $('#dense').checked;
+}
+$('#dense').onchange = () => renderLines();
+$('#trimLen').addEventListener('input', voiceHint);
+function renderLines() { voiceHint(); const box = $('#vo'); box.replaceChildren(...state.lines.map(lineRow)); }
 function spread() { spreadLines(state.lines, total() - (soft() ? 9 : 0)); renderLines(); }
 $('#addLine').onclick = () => { state.lines.push({ start: 0, text: '' }); spread(); };
 $('#spread').onclick = spread;
@@ -682,7 +767,7 @@ async function runAi(every = false) {
   try {
     const others = state.angles.map((a, i) => ({ n: i + 1, hook: a.hook, lines: a.lines.map(l => l.text).filter(Boolean) })).filter((o, i) => i !== state.cur && (o.hook || o.lines.length));
     const { id } = await api('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ director:$('#director').value, game: state.game.name, footage_id: state.footageId, brief: 'Editing style ' + $('#pace').value + '. In rationale include up to four separate lines formatted SHOT: 6.2 0.5 0.4 #00ccff followed by the reason. Choose real highlight times in seconds relative to your selected cut, normalized x and y focal coordinates and a matching accent color. Leave two seconds between highlights. ' + $('#brief').value + (soft() ? ' End the rationale with INTRO: followed by one concrete, visual four-second scene idea with a subject, action and camera move for this game, without text or UI. Write a hook under eight words for a separate four-second teaser. Keep gameplay under 51 seconds. Use short voice lines that finish before the packshot.' : ''), lang: $('#lang').value,
+      body: JSON.stringify({ director:$('#director').value, game: state.game.name, footage_id: state.footageId, brief: ($('#dense').checked?'Write 6–12 connected voice lines, about two words per gameplay second in total. No gaps over one second. Finish before the end card. ':'') + 'Editing style ' + $('#pace').value + '. In rationale include up to four separate lines formatted SHOT: 6.2 0.5 0.4 #00ccff followed by the reason. Choose real highlight times in seconds relative to your selected cut, normalized x and y focal coordinates and a matching accent color. Leave two seconds between highlights. ' + $('#brief').value + (soft() ? ' End the rationale with INTRO: followed by one concrete, visual four-second scene idea with a subject, action and camera move for this game, without text or UI. Write a hook under eight words for a separate four-second teaser. Keep gameplay under 51 seconds. Use short voice lines that finish before the packshot.' : ''), lang: $('#lang').value,
         total: state.angles.length, index: state.cur + 1, others, every }) });
     for (;;) {
       await new Promise(r => setTimeout(r, 2500));
@@ -758,7 +843,7 @@ function renderPackshot() {
     ...PS_TEXT.map(([k, l]) => psField(0, k, l, d.shared, false)), ...PS_COLOR.map(([k, l]) => psField(0, k, l, d.shared, false, 'color')), ...psImagePicks(0, d.shared, {})));
   const tabs = $('#psTabs'); tabs.replaceChildren();
   d.angles.forEach((a, i) => tabs.append(el('button', { className: 'atab', type: 'button', onclick: () => { state.psCur = i; renderPackshot(); } },
-    `_v${i + 1}  ${state.angles[i]?.name || ''}`, el('span', { className: 'dot' + (a.approved ? ' ok' : ''), title: a.approved ? 'approved' : 'not approved' }))));
+    `_v${outputVersion(i+1)}  ${state.angles[i]?.name || ''}`, el('span', { className: 'dot' + (a.approved ? ' ok' : ''), title: a.approved ? 'approved' : 'not approved' }))));
   tabs.children[state.psCur].setAttribute('aria-current', 'true');
   const a = d.angles[state.psCur], v = a.version, own = a.overrides;
   state.psNonce++; state.psLoaded = 0;
@@ -774,7 +859,7 @@ function renderPackshot() {
   const undo = el('button', { className: 'btn ghost', type: 'button', textContent: 'Undo last edit', disabled: !a.can_undo,
     onclick: async () => { try { state.draft = await api(`/api/drafts/${d.id}/packshots/${v}/undo`, { method: 'POST' }); renderPackshot(); } catch (e) { psNote('bad', e.message); } } });
   $('#psAngle').replaceChildren(
-    el('p', { className: 'hint', textContent: `Angle _v${v}. Fields keep the shared value until you change them here; "own · use shared" goes back.` }),
+    el('p', { className: 'hint', textContent: `Angle _v${outputVersion(v)}. Fields keep the shared value until you change them here; "own · use shared" goes back.` }),
     el('div', { className: 'grid' }, ...PS_TEXT.map(([k, l]) => psField(v, k, l, a.spec, k in own)), ...PS_COLOR.map(([k, l]) => psField(v, k, l, a.spec, k in own, 'color')), ...psImagePicks(v, a.spec, own)),
     previews, el('div', { className: 'actions' }, undo, approve, el('span', { className: 'pill ' + (a.approved ? 'ok' : 'warn'), textContent: a.approved ? 'approved' : 'not approved' })));
 }
@@ -793,6 +878,9 @@ function currentSpec() {
   return {
     game_folder_id: state.game?.id, game: state.game?.name, concept: $('#concept').value.trim(),
     footage_id: state.footageId, logo_id: state.logo, endcard_bg_id: state.bg || null,
+    dense_voice: $('#dense').checked, destination_id:state.dest?.id || '',
+    manual_id: state.dest ? null : +$('#manualId').value || null,
+    first_version: $('#firstVersion').value ? +$('#firstVersion').value : null,
     manual_prefix: state.manual || null, lang: $('#lang').value.toUpperCase(),
     trim_start: first.trim_start, trim_len: first.trim_len, crop_top_pct: first.crop_top_pct, crop_bottom_pct: first.crop_bottom_pct,
     hook: first.hook, lines: first.lines, voice_id: first.voice_id, music_prompt: first.music_prompt,
@@ -805,22 +893,34 @@ async function renderReview() {
   $('#render').disabled = true;
   await enterPackshot();
   const s = currentSpec(), name = id => [...state.assets, ...state.footage].find(a => a.id === id)?.name.replace(/^(logo|endcard_bg)__/, '') || '—';
-  const rows = [['Game', s.game], ['Next id', state.prefix?.next_id], ['Concept', s.concept], ['Footage', name(s.footage_id)], ['Logo', name(s.logo_id)],
+  const startVersion = s.first_version || state.dest?.next_version || 1;
+  const rows = [['Drive',state.dest?.label || 'Create a new concept'],['Game', s.game], ['Creative ID', state.prefix?.next_id], ['Concept', s.concept], ['Footage', name(s.footage_id)], ['Logo', name(s.logo_id)],
     ['Language / subtitles', `${s.lang} · ${s.subtitles}`], ['Sizes', s.ratios.join(', ')]];
   if (s.soft_launch) rows.push(['Soft launch', `4 s intro + gameplay + 5 s packshot · ${s.limit_mb} MB max per file`]);
-  s.angles.forEach((a,i) => { if (a.intro_voice) rows.push(['v' + (i+1) + ' intro voice',a.intro_voice]); });
-  s.angles.forEach((a, i) => rows.push([`_v${i + 1} ${a.name}`, `Start at ${a.trim_start}s · ${a.trim_len}s gameplay · ${(a.trim_len + (s.soft_launch ? 9 : 5)).toFixed(1)} s total · ${a.lines.length} voice lines · ${a.music_prompt ? 'music' : 'no music'} · ${a.effects.length} effects · hook: ${a.intro_id ? name(a.intro_id) : a.hook.trim() || '—'}`]));
+  s.angles.forEach((a,i) => { if (a.intro_voice) rows.push(['v' + (i+startVersion) + ' intro voice',a.intro_voice]); });
+  s.angles.forEach((a, i) => rows.push([`_v${i + startVersion} ${a.name}`, `Start at ${a.trim_start}s · ${a.trim_len}s gameplay · ${(a.trim_len + (s.soft_launch ? 9 : 5)).toFixed(1)} s total · ${a.lines.length} voice lines · ${a.music_prompt ? 'music' : 'no music'} · ${a.effects.length} effects · hook: ${a.intro_id ? name(a.intro_id) : a.hook.trim() || '—'}`]));
+  if (s.dense_voice) for (const [i,a] of s.angles.entries()) {
+    const words = a.lines.reduce((c,l)=>c+l.text.trim().split(/\s+/).length,0);
+    if (words<a.trim_len*1.5 || a.lines.length<4) $('#problems').append(el('div',{className:'note warn',textContent:
+      '_v'+outputVersion(i+1)+' · Short narration. Aim for about '+Math.round(a.trim_len*2)+' words over 6–12 lines. A measured pause above 2.5 s stops this render after speech generation.'}));
+  }
   const unused = state.angles.filter(a => ['processing','submitting','ready'].includes(a.clip?.status));
   if (s.soft_launch && unused.length) $('#problems').append(el('div', {className:'note warn', textContent:'Unapproved AI takes will be skipped. Return to Creative to approve them or render with the selected intros.'}));
-  const pend = state.draft ? state.draft.angles.filter(a => !a.approved).map(a => '_v' + a.version) : [];
+  const pend = state.draft ? state.draft.angles.filter(a => !a.approved).map(a => '_v' + outputVersion(a.version)) : [];
   rows.push(['Packshots', pend.length ? `not approved: ${pend.join(', ')}` : 'all approved']);
   $('#review').replaceChildren(el('table', {}, ...rows.map(([k, v]) => el('tr', {}, el('th', { textContent: k }), el('td', { textContent: String(v) })))));
   if (pend.length) $('#problems').append(el('div', { className: 'note warn', textContent: `Rendering is blocked until the packshot of ${pend.join(', ')} is approved. Go back one step, look at the previews and approve.` }));
-  $('#render').disabled = pend.length > 0;
+  $('#render').disabled = pend.length > 0 || !prefixOk() || !!state.rendering;
+  $('#render').classList.toggle('hidden',!!state.finished);
 }
+$('#again').onclick = async () => {
+  state.finished=false; $('#again').classList.add('hidden'); $('#jobView').replaceChildren();
+  $('#firstVersion').value=''; $('#manualId').value=''; await updateNaming(); go(0);
+};
 $('#render').onclick = async () => {
+  if (!prefixOk() || state.rendering || state.finished) return;
   $('#render').disabled = true; $('#problems').replaceChildren();
-  try { const job = await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(currentSpec()) }); watch(job.id, $('#jobView')); }
+  try { const job = await api('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(currentSpec()) }); state.rendering=true; watch(job.id, $('#jobView')); }
   catch (e) { $('#problems').append(el('div', { className: 'note bad', textContent: e.message })); $('#render').disabled = false; }
 };
 
@@ -834,7 +934,7 @@ function renderJob(job, target) {
   if (job.steps.length) box.append(log);
   if (job.result) {
     const r = job.result;
-    box.append(el('div', { className: 'note ok' }, `Saved to Drive as ${r.folder_name} · `, el('a', { href: `https://drive.google.com/drive/folders/${r.folder_id}`, target: '_blank', rel: 'noopener', textContent: 'Open the folder in Drive' })));
+    box.prepend(el('div', { className: 'note ok', role:'status' }, `✓ ${r.files.filter(f=>f.id).length} of ${r.files.length} files saved to Google Drive · ${r.folder_name} · `, el('a', { href: `https://drive.google.com/drive/folders/${r.folder_id}`, target: '_blank', rel: 'noopener', textContent: 'Open the folder in Drive' })));
     r.warnings.forEach(w => box.append(el('div', { className: 'note warn', textContent: w })));
     const qa = f => el('span', { className: 'pill ' + (f.qa_ok ? 'ok' : 'bad'), textContent: f.qa_ok ? 'QA passed' : 'QA: ' + f.qa_problems.join('; ') });
     const links = f => f.id ? [el('a', { href: `/api/jobs/${job.id}/files/${f.id}`, textContent: 'Download' }), el('a', { href: f.url, target: '_blank', rel: 'noopener', textContent: 'Drive' })] : [];
@@ -846,11 +946,26 @@ function renderJob(job, target) {
   }
   target.replaceChildren(box); log.scrollTop = log.scrollHeight;
 }
-let poll = null;
+const polls = new Map();
 function watch(id, target) {
-  clearInterval(poll);
-  const tick = async () => { try { const job = await api('/api/jobs/' + id); renderJob(job, target); if (job.status === 'done' || job.status === 'failed') { clearInterval(poll); $('#render').disabled = false; } } catch (e) { clearInterval(poll); } };
-  tick(); poll = setInterval(tick, 2000);
+  clearInterval(polls.get(target));
+  const tick = async () => {
+    try {
+      const job = await api('/api/jobs/' + id);
+      if (polls.get(target)!==timer) return;
+      renderJob(job, target);
+      if (['done','failed'].includes(job.status)) {
+        clearInterval(timer); polls.delete(target);
+        if (target === $('#jobView')) {
+          state.rendering=false; state.finished=job.status==='done';
+          $('#render').disabled=false;
+          $('#render').classList.toggle('hidden',state.finished);
+          $('#again').classList.toggle('hidden',!state.finished);
+        }
+      }
+    } catch(e) { target.textContent='Reconnecting to check delivery… '+e.message; }
+  };
+  const timer=setInterval(tick,2000); polls.set(target,timer); tick();
 }
 async function loadJobs() {
   const jobs = await api('/api/jobs');

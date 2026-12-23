@@ -107,10 +107,9 @@ def _parts(frames: list[tuple[float, str]], game: str, brief: str, duration_s: f
         "- Crop only what must be hidden: the phone status bar, notification shade, recorder watermark. Usually "
         "top 3-5 %, bottom 0-6 %. Do not cut into the game's own interface.\n"
         "- Hook: a curiosity or challenge question in at most 6 words that fits what the viewer sees first.\n"
-        f"- Voiceover: 3-5 short lines, about {WORDS_PER_SECOND:g} words per second, never overlapping. Each line starts "
-        "(`at`, seconds in the FINAL video, which starts at your trim_start) when what it says is on screen. The first "
-        "line starts at 0.3. The last line is the call to action with the game name: it starts at trim_len + 0.5 "
-        "(on the end card) and has at most 8 words.\n"
+        "- Voiceover: plan 6-12 short connected lines across the entire gameplay, about two words per second "
+        "of gameplay in total. Start at 0.3 seconds relative to the selected cut. Aim for 0.4-1s gaps. "
+        "End the last call to action just before the packshot. Follow the action and avoid repetition.\n"
         "- Say only what the frames show. No invented features, ratings, prices or claims such as 'free'.\n"
         "- Music: one sentence describing an instrumental bed that fits the game, no vocals.")))
     return parts

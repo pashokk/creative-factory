@@ -13,7 +13,7 @@ from typing import Iterable
 STYLES = ("off", "pop", "clean")
 HIGHLIGHT = "&H004DE1FF"  # yellow, ASS is BGR
 WHITE = "&H00FFFFFF"
-SAFE_BOTTOM = 430  # px above the bottom edge of a 1080x1920 frame, clear of the app UI
+SAFE_BOTTOM = 732  # px above the bottom edge of a 1080x1920 frame, clear of the app UI
 
 Word = tuple[str, float, float]  # text, start s, end s
 
@@ -80,12 +80,15 @@ def ass_document(words: Iterable[Word], style: str, width: int = 1080, height: i
         raise ValueError(f"unknown subtitle style {style!r}")
     words = sorted(words, key=lambda w: w[1])
     pop = style == "pop"
-    # Other frame sizes keep the look of the 9:16 master: sizes scale with the height and the text stays inside
-    # the central 9:16 column (where the gameplay is), clear of the blurred borders.
+    # Safe rectangles from SZ_9x16 and the continuous band of SZ_16x9.
+    # 4:5 uses the intersection of normalized portrait and square masks.
     k = height / 1920
-    margin_lr = round(70 * k + max(0.0, width - height * 9 / 16) / 2)
-    margin_v = round(SAFE_BOTTOM * k)
-    size = round((80 if pop else 62) * k)
+    if width > height:
+        left, right, bottom = .18, .18, .36
+    else:
+        left, right, bottom = .09, .22, .39
+    ml, mr, margin_v = round(width*left), round(width*right), round(height*bottom)
+    size = round((66 if pop else 54) * k)
     box = "" if pop else "&H70000000"
     border = f"1,{round(7 * k)},{round(3 * k)}" if pop else f"3,{round(16 * k)},0"  # BorderStyle, Outline, Shadow
     head = (
@@ -94,20 +97,24 @@ def ass_document(words: Iterable[Word], style: str, width: int = 1080, height: i
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Cap,Inter,{size},{WHITE},{WHITE},&H00000000,{box or '&H64000000'},-1,0,0,0,100,100,0,0,{border},2,{margin_lr},{margin_lr},{margin_v},1\n\n"
+        f"Style: Cap,Inter,{size},{WHITE},{WHITE},&H00000000,{box or '&H64000000'},-1,0,0,0,100,100,0,0,{border},2,{ml},{mr},{margin_v},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     lines = []
-    for group in chunk(words, 3 if pop else 5, 22 if pop else 30):
+    for group in chunk(words, 3 if pop else 5, 18 if pop else 25):
         texts = [_clean(w[0].upper() if pop else w[0]) for w in group]
+        # libass wraps phrases but cannot wrap inside an unbroken word.
+        longest = max(map(len, texts))
+        fit = min(size, int((width-ml-mr) / (1.45 * max(1, longest))))
+        adjust = f"{{\\fs{max(1,fit)}}}" if fit < size else ""
         if not pop:
-            lines.append((group[0][1], group[-1][2] + 0.2, " ".join(texts)))
+            lines.append((group[0][1], group[-1][2] + 0.2, adjust + " ".join(texts)))
             continue
         for i, w in enumerate(group):
             end = group[i + 1][1] if i + 1 < len(group) else w[2] + 0.15
             shown = " ".join(
                 f"{{\\c{HIGHLIGHT}\\fscx112\\fscy112}}{t}{{\\c{WHITE}\\fscx100\\fscy100}}" if j == i else t
                 for j, t in enumerate(texts))
-            lines.append((w[1], end, shown))
+            lines.append((w[1], end, adjust + shown))
     # overlapping events would stack on screen, so each one ends where the next begins
     lines = [(s, min(e, lines[i + 1][0]) if i + 1 < len(lines) else e, t) for i, (s, e, t) in enumerate(lines)]
     body = "".join(f"Dialogue: 0,{_clock(s)},{_clock(e)},Cap,,0,0,0,,{t}\n" for s, e, t in lines if e > s)

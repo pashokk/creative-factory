@@ -16,7 +16,7 @@ from typing import Callable, Optional
 from PIL import Image, ImageDraw, ImageFont
 
 from . import angles as angles_mod
-from . import effects, elevenlabs, naming, packshot, qa, sizing, subtitles
+from . import destinations, effects, elevenlabs, naming, packshot, qa, sizing, subtitles
 from .drive import Drive
 from .registry import Registry
 
@@ -59,6 +59,10 @@ class JobSpec:
     # out come from the top-level ones, and the end card is the approved packshot of that angle.
     intro_voice: str = ""
     soft_launch: bool = False
+    destination_id: str = ""
+    manual_id: Optional[int] = None
+    first_version: Optional[int] = None
+    dense_voice: bool = False
     angle_count: int = 1  # the wizard sends 3 by default; a stored old job has no angles, so it counts as 1
     angles: list = field(default_factory=list)
     packshots: dict = field(default_factory=dict)  # {"1": packshot spec, ...}, filled in by the server from an approved draft
@@ -66,6 +70,14 @@ class JobSpec:
 
 def validate(spec: JobSpec) -> list[str]:
     problems = []
+    if (spec.destination_id or spec.manual_id is not None or spec.first_version is not None) and not spec.angles:
+        problems.append("Destination options require angles")
+    if spec.manual_id is not None and (type(spec.manual_id) is not int or not 1 <= spec.manual_id <= 999):
+        problems.append("Invalid creative ID")
+    if spec.destination_id and (spec.manual_prefix or spec.manual_id is not None):
+        problems.append("Existing folders keep their original prefix and ID")
+    if spec.first_version is not None and (type(spec.first_version) is not int or not 1 <= spec.first_version <= 99999):
+        problems.append("Invalid first version")
     for name in ("game_folder_id", "game", "concept", "footage_id", "logo_id"):
         if not getattr(spec, name):
             problems.append(f"{name} is required")
@@ -86,7 +98,7 @@ def validate(spec: JobSpec) -> list[str]:
                 return ["Invalid intro file ID"]
             if a.intro_id and not re.fullmatch(r"[a-zA-Z0-9_-]+", a.intro_id):
                 problems.append("Invalid intro file ID")
-            if any(type(line.get("start")) not in (int, float) or not 0 <= line["start"] < a.trim_len
+            if not spec.dense_voice and any(type(line.get("start")) not in (int, float) or not 0 <= line["start"] < a.trim_len
                    for line in a.lines):
                 problems.append(f"v{a.version}: start voice lines within gameplay")
         problems += angles_mod.validate(resolved, ENDCARD_S, MIN_TOTAL_S, 59, intro_s=INTRO_S)
@@ -147,7 +159,7 @@ def endcard_frames(logo_path: str, title: str, out_dir: str, bg_path: Optional[s
     first, _, rest = title.partition(" ")
     size = 122
     font = ImageFont.truetype(FONT, size)
-    while d.textlength(title, font=font) > w - 160 and size > 40:
+    while d.textlength(title, font=font) > 750 and size > 10:
         size -= 4
         font = ImageFont.truetype(FONT, size)
     if rest:
@@ -155,7 +167,7 @@ def endcard_frames(logo_path: str, title: str, out_dir: str, bg_path: Optional[s
     else:
         a, b = title, ""
     wa, wb = d.textlength(a, font=font), d.textlength(b, font=font)
-    x = (w - wa - wb) / 2
+    x = 468 - (wa + wb) / 2
     d.text((x, 1130), a, font=font, fill=(18, 40, 84), anchor="lm")
     if b:
         d.text((x + wa, 1130), b, font=font, fill=(42, 118, 208), anchor="lm")
@@ -183,6 +195,26 @@ def place_lines(lines: list, durations: list[float], gap: float = 0.3) -> list[f
     return starts
 
 
+def dense_starts(durations, begin, end, intro=False):
+    """Balance measured pauses, including the tail, without changing voice speed."""
+    start = max(begin + .3, durations[0] + .5 if intro else 0)
+    speech = durations[int(intro):]
+    if not speech:
+        raise ValueError("Add gameplay narration or turn off continuous narration.")
+    pause = (end - start - sum(speech)) / len(speech)
+    if pause < .15:
+        raise ValueError("Narration reaches the packshot. Shorten the script or extend gameplay.")
+    if pause > 2.5:
+        extra = math.ceil((pause - 1) * len(speech) * 2)
+        raise ValueError(f"Voiceover too short ({pause:.1f}s gaps). Add about {extra} words, "
+                         "shorten gameplay or turn off continuous narration for intentional pauses.")
+    times = [.25] if intro else []
+    for duration in speech:
+        times.append(start)
+        start += duration + pause
+    return times
+
+
 def _duration(path: str) -> float:
     p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
                        capture_output=True, text=True, check=True)
@@ -193,7 +225,7 @@ def build_audio(spec: JobSpec, work: str, total_s: float, out: str, say: Progres
     """Mixes the voiceover (and music); returns (warnings, word timings in final-video seconds)."""
     warnings: list[str] = []
     paths, line_words = [], []
-    lines = spec.lines
+    lines = [dict(line, start=0) for line in spec.lines] if spec.dense_voice else spec.lines
     if spec.soft_launch:
         lines = [dict(line, start=INTRO_S + float(line["start"])) for line in lines]
         if spec.intro_voice.strip():
@@ -209,7 +241,13 @@ def build_audio(spec: JobSpec, work: str, total_s: float, out: str, say: Progres
             words = []
         paths.append(mp3)
         line_words.append(words or subtitles.estimate_words(text, _duration(mp3)))
-    starts = place_lines(lines, [_duration(p) for p in paths])
+    durations = [_duration(p) for p in paths]
+    starts = place_lines(lines, durations)
+    if spec.dense_voice and durations:
+        intro = bool(spec.soft_launch and spec.intro_voice.strip())
+        begin = INTRO_S if spec.soft_launch else 0
+        starts = dense_starts(durations, begin, total_s - ENDCARD_S, intro)
+
     if spec.soft_launch:
         if starts and starts[-1] + _duration(paths[-1]) > total_s - ENDCARD_S:
             raise ValueError("Narration reaches the packshot. Shorten the script or start lines earlier.")
@@ -247,13 +285,24 @@ def build_audio(spec: JobSpec, work: str, total_s: float, out: str, say: Progres
     return warnings, words_abs
 
 
+def hook_copy(text, path):
+    import textwrap
+    lines = textwrap.wrap(text.replace(chr(92)+"n", " "), width=17)
+    if not lines or len(lines) > 5:
+        raise ValueError("Shorten the hook to five lines")
+    Path(path).write_text(chr(10).join(lines), encoding="utf-8")
+    size = 76
+    while max(ImageFont.truetype(FONT, size).getlength(line) for line in lines) > 726:
+        size -= 2
+    return size
+
+
 def _hook_filter(spec: JobSpec, hook_file: str) -> str:
-    with open(hook_file, "w") as f:
-        f.write(spec.hook.strip().replace("\\n", "\n"))
     if not spec.hook.strip():
         return ""
-    return (f",drawtext=fontfile={FONT}:textfile={hook_file}:fontsize=80:fontcolor=white:text_align=center:"
-            f"x=(w-text_w)/2:y=230:box=1:boxcolor=0x173466@0.88:boxborderw=34:enable='lt(t,3.5)'")
+    size = hook_copy(spec.hook, hook_file)
+    return (f",drawtext=fontfile={FONT}:textfile={hook_file}:expansion=none:fontsize={size}:fontcolor=white:"
+            f"x=468-text_w/2:y=368:box=1:boxcolor=0x173466@0.88:boxborderw=34:enable='lt(t,3.5)'")
 
 
 def _gameplay_chain(spec: JobSpec, hook: str) -> str:
@@ -366,7 +415,10 @@ def _angle_spec(spec: JobSpec, a: angles_mod.Angle) -> JobSpec:
 def render_gameplay(spec: JobSpec, a: angles_mod.Angle, footage: str, out: str) -> None:
     """Silent 9:16 gameplay of one angle: crop, blurred fit, hook, effects. Intermediate, near lossless."""
     hook = "" if spec.soft_launch else _hook_filter(spec, os.path.splitext(out)[0] + "_hook.txt")
-    fc = _gameplay_chain(spec, hook) + ";" + effects.graph(a.effects, "g", "vout", 1080, 1920, FPS)
+    camera = [e for e in a.effects if e["type"] == "zoom"]
+    overlays = [e for e in a.effects if e["type"] != "zoom"]
+    fc = ";".join([_gameplay_chain(spec, ""), effects.graph(camera, "g", "cam", 1080, 1920, FPS),
+                   "[cam]null" + hook + "[titled]", effects.graph(overlays, "titled", "vout", 1080, 1920, FPS)])
     _run("ffmpeg", "-y", "-ss", str(spec.trim_start), "-t", str(spec.trim_len), "-i", footage,
          "-filter_complex", fc, "-map", "[vout]", "-an", "-r", str(FPS), "-c:v", "libx264",
          "-preset", "ultrafast" if PRESET == "ultrafast" else "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", out)
@@ -380,17 +432,13 @@ def intro_graph(spec: JobSpec, external: bool, out: str) -> str:
         return (src + f",trim=end_frame={INTRO_S * FPS},settb=1/{FPS},setpts=N,fps=30[intro];"
                 f"[0:v]tpad=start=6:start_mode=clone,settb=1/{FPS},setpts=N,fps=30[game];"
                 "[intro][game]xfade=transition=fade:duration=0.2:offset=3.8,format=yuv420p[body];")
-    import textwrap
-    lines = textwrap.wrap(spec.hook, width=17)
-    if len(lines) > 5:
-        raise ValueError("Shorten the intro hook to five lines")
     path = os.path.splitext(out)[0] + "_intro.txt"
-    Path(path).write_text(chr(10).join(lines), encoding="utf-8")
+    size = hook_copy(spec.hook, path)
     font = FONT
     return (f"[0:v]split[preview][play];[preview]trim=end_frame={INTRO_S * FPS},"
             "scale=1188:2112,crop=1080:1920:54:96,setsar=1,eq=brightness=-0.12,"
-            f"drawtext=fontfile={font}:textfile={path}:expansion=none:fontsize=76:fontcolor=white:"
-            "x=(w-text_w)/2:y=420+90*max(0\\,1-t*4):box=1:boxcolor=0x102445@0.9:boxborderw=40,"
+            f"drawtext=fontfile={font}:textfile={path}:expansion=none:fontsize={size}:fontcolor=white:"
+            "x=468-text_w/2:y=400+90*max(0\\,1-t*4):box=1:boxcolor=0x102445@0.9:boxborderw=40,"
             "fade=t=out:st=3.85:d=0.15[intro];[intro][play]concat=n=2:v=1:a=0[body];")
 
 
@@ -426,8 +474,9 @@ def run_angles_job(spec: JobSpec, drive: Drive, registry: Registry, work: str, s
         ids.update(a.intro_id for a in angs if a.intro_id)
     ids |= {i for ps in spec.packshots.values() for i in (ps.get("icon"), ps.get("bg_image")) if i}
 
-    say("Reserving the creative id")
-    prefix, creative_id = registry.reserve(spec.game, spec.manual_prefix)
+    if not spec.destination_id:
+        say("Reserving the creative id")
+        prefix, creative_id = registry.reserve(spec.game, spec.manual_prefix, spec.manual_id)
 
     say("Downloading footage and assets from Drive")
     local = {i: drive.download(i, os.path.join(work, f"asset_{n}")) for n, i in enumerate(sorted(ids))}
@@ -439,15 +488,25 @@ def run_angles_job(spec: JobSpec, drive: Drive, registry: Registry, work: str, s
             raise ValueError(f"v{a.version}: footage is {duration:.1f}s long; start {a.trim_start:g}s + "
                              f"length {a.trim_len:g}s runs past the end")
 
-    say("Creating the Drive folder")
-    folder_name = naming.folder_name(prefix, creative_id, spec.concept, today)
-    creatives = drive.ensure_path(spec.game_folder_id, str(today.year), "Creatives")
-    videos = drive.find_folder_ci(creatives, VIDEO_FOLDERS)
-    folder_id = drive.ensure_folder(videos or creatives, folder_name)
+    first = spec.first_version or 1
+    if spec.destination_id:
+        dest = destinations.resolve(drive, spec.game_folder_id, spec.destination_id)
+        folder_id, folder_name = dest["id"], dest["name"]
+        prefix, creative_id = dest["prefix"], dest["number"]
+        if spec.first_version and first < dest["next_version"]:
+            raise ValueError("Version already taken. Refresh the selected concept.")
+        first = spec.first_version or dest["next_version"]
+    else:
+        say("Creating the Drive folder")
+        folder_name = naming.folder_name(prefix, creative_id, spec.concept, today)
+        creatives = drive.ensure_path(spec.game_folder_id, str(today.year), "Creatives")
+        videos = drive.find_folder_ci(creatives, VIDEO_FOLDERS)
+        folder_id = drive.ensure_folder(videos or creatives, folder_name)
 
     files, warnings = [], []
     for a in angs:
-        tag = f"v{a.version}"
+        version = first + a.version - 1
+        tag = f"v{version}"
         adir = os.path.join(work, tag)
         os.makedirs(adir, exist_ok=True)
         sub = _angle_spec(spec, a)
@@ -479,16 +538,18 @@ def run_angles_job(spec: JobSpec, drive: Drive, registry: Registry, work: str, s
                 budget *= 0.94 * spec.limit_mb * sizing.MB / info.size_bytes
             if spec.soft_launch and abs(info.duration_s - total) > 0.1:
                 raise ValueError(f"{tag}: unexpected duration for {ratio}")
-            name = naming.file_name(prefix, creative_id, a.version, ratio, int(info.duration_s), spec.lang)
+            name = naming.file_name(prefix, creative_id, version, ratio, int(info.duration_s), spec.lang)
             final = os.path.join(work, name)
             os.replace(tmp, final)
             result = qa.run_checks(name, qa.probe(final), spec.limit_mb)
             if spec.soft_launch and not result.ok:
                 raise ValueError(f"{name} failed QA: {result.problems}")
             say(f"Uploading {name}")
+            if spec.destination_id and drive.find_child(folder_id, name):
+                raise ValueError(f"Already uploaded: {name}. Refresh the concept before rendering again.")
             up = drive.upload(final, folder_id)
-            files.append({"name": name, "size": info.size_bytes, "url": up.get("webViewLink"), "id": up.get("id"), "version": a.version,
+            files.append({"name": name, "size": info.size_bytes, "url": up.get("webViewLink"), "id": up.get("id"), "version": version,
                           "ratio": ratio, "angle": a.name, "qa_ok": result.ok, "qa_problems": result.problems})
             os.unlink(final)
     return {"folder_id": folder_id, "folder_name": folder_name, "prefix": prefix, "creative_id": creative_id,
-            "files": files, "warnings": warnings, "angles": [{"version": a.version, "name": a.name} for a in angs]}
+            "files": files, "warnings": warnings, "angles": [{"version": first + a.version - 1, "name": a.name} for a in angs]}

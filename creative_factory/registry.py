@@ -88,26 +88,36 @@ class Registry:
                 self._merge_scan(state)
                 self._save(state)
 
-    def reserve(self, game: str, manual_prefix: Optional[str] = None) -> tuple[str, int]:
+    def reserve(self, game: str, manual_prefix: Optional[str] = None, requested=None) -> tuple[str, int]:
         """Atomically pick the prefix and the next id for a game and record both."""
         with self._locked():
             state = self._load()
-            if self.scan is not None and self._stale(state):
+            if self.scan is not None and (requested is not None or self._stale(state)):
                 self._merge_scan(state)
             prefix = naming.assign_prefix(game, state["prefixes"], manual_prefix)
             ids = state["ids"].setdefault(prefix, [])
-            creative_id = naming.next_id(ids)
+            creative_id = self.choose(ids, requested)
             state["prefixes"].setdefault(prefix, naming.normalize_game(game))
             ids.append(creative_id)
             self._save(state)
             return prefix, creative_id
 
-    def peek(self, game: str, manual_prefix: Optional[str] = None) -> tuple[str, int]:
+    def peek(self, game: str, manual_prefix: Optional[str] = None, requested=None) -> tuple[str, int]:
         """What reserve() would return right now, without recording anything."""
         with self._locked():
             state = self._load()
-            if self.scan is not None and self._stale(state):
+            if self.scan is not None and (requested is not None or self._stale(state)):
                 self._merge_scan(state)
                 self._save(state)
             prefix = naming.assign_prefix(game, state["prefixes"], manual_prefix)
-            return prefix, naming.next_id(state["ids"].get(prefix, []))
+            return prefix, self.choose(state["ids"].get(prefix, []), requested)
+
+    @staticmethod
+    def choose(ids, requested):
+        if requested is None:
+            return naming.next_id(ids)
+        if type(requested) is not int or not 1 <= requested <= 999:
+            raise ValueError("Choose an ID from 001 to 999.")
+        if requested in ids:
+            raise ValueError("ID already used. Select the existing folder to add variations.")
+        return requested

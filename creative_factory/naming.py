@@ -19,7 +19,7 @@ from typing import Iterable, Mapping, Optional
 MAX_ID = 999
 
 # Existing games whose prefix predates (or breaks) the derivation rule.
-PREFIX_OVERRIDES = {"my little spa": "SP"}
+PREFIX_OVERRIDES = {"my little spa": "SP", "lemon or gem (car flipper)": "LG", "lemon or gem": "LG"}
 
 _ARTICLES = {"the", "a", "an"}
 
@@ -125,23 +125,24 @@ def assign_prefix(
 ) -> str:
     """Pick the prefix for a game.
 
-    Reuses a prefix this game already owns, applies overrides, then the manual
-    abbreviation or the derived one. A prefix owned by another game gets a
-    collision digit (BW -> BW1 -> BW2).
+    Explicit edits take precedence over defaults, including old cached names.
     """
     key = normalize_game(game)
     owned = sorted(p for p, owner in prefix_map.items() if owner == key)
-    if owned:
+    if manual:
+        base = validate_manual_prefix(manual)
+    elif key in PREFIX_OVERRIDES:
+        base = PREFIX_OVERRIDES[key]
+    elif owned:
         return owned[0]
-    if key in PREFIX_OVERRIDES:
-        return PREFIX_OVERRIDES[key]
-    base = validate_manual_prefix(manual) if manual else derive_prefix(game)
+    else:
+        base = derive_prefix(game)
     if base is None:
         raise ValueError(
             f"cannot derive a prefix from {game!r}: ask for a manual two-letter abbreviation"
         )
     candidate, n = base, 0
-    while candidate in prefix_map:
+    while candidate in prefix_map and prefix_map[candidate] != key:
         n += 1
         candidate = f"{base}{n}"
     return candidate
