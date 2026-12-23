@@ -58,6 +58,10 @@ TOOL = {
 }
 
 
+PLANNER_LIMIT = ("Bedrock planner reached its output limit. Try another director. "
+                 "Admin: check MAX_TOKENS on the AWS planner runtime.")
+
+
 class AnalysisError(RuntimeError):
     pass
 
@@ -162,6 +166,8 @@ def parse_planner_reply(raw: str) -> dict:
         events = [whole if "type" in whole else {"type": "finish", **whole}] if isinstance(whole, dict) else []
     for event in events:
         if isinstance(event, dict) and event.get("type") == "error":
+            if "MaxTokensReachedException" in str(event):
+                raise AnalysisError(PLANNER_LIMIT)
             raise AnalysisError(f"planner error: {event.get('error') or event.get('error_type') or 'unknown'}")
     finish = next((e for e in reversed(events) if isinstance(e, dict) and e.get("type") == "finish"), None)
     output = (finish or {}).get("output")
@@ -252,6 +258,8 @@ def _agentcore(payload: dict) -> str:
         raw = response["response"].read()
     except ClientError as e:
         err = e.response.get("Error", {})
+        if "MaxTokensReachedException" in str(err):
+            raise AnalysisError(PLANNER_LIMIT) from None
         raise AnalysisError(f"AgentCore {err.get('Code', 'error')}: {err.get('Message', e)}") from None
     except BotoCoreError as e:
         raise AnalysisError(f"AgentCore: {e}") from None
@@ -270,15 +278,26 @@ def _post(payload: dict, key: str, prov: str = "anthropic") -> dict:
     headers = {"content-type": "application/json"}
     headers.update({"authorization": "Bearer " + key} if prov == "openai"
                    else {"x-api-key": key, "anthropic-version": "2023-06-01"})
+    workspace = os.getenv("ANTHROPIC_WORKSPACE_ID", "").strip()
+    if prov == "anthropic" and workspace:
+        headers["anthropic-workspace-id"] = workspace
     try:
         with urllib.request.urlopen(urllib.request.Request(url, json.dumps(payload).encode(), headers), timeout=180) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
+        error = {}
         try:
             error = json.loads(e.read())["error"]
             detail = error.get("message") if isinstance(error, dict) else str(error)
         except Exception:
             detail = e.reason
+        if prov == "anthropic" and e.code == 400 and "anthropic-workspace-id" in str(detail).lower():
+            detail = "Set ANTHROPIC_WORKSPACE_ID in Coolify or use a workspace-scoped Claude key, then redeploy."
+        if prov == "openai" and e.code == 429 and (
+            (isinstance(error, dict) and error.get("code") == "insufficient_quota")
+            or "no credits remaining" in str(detail).lower()
+        ):
+            detail = "API quota exhausted. Check OpenAI API billing and project limits or choose another director."
         raise AnalysisError(f"{'OpenAI' if prov == 'openai' else 'Claude'} API {e.code}: {detail}") from None
 
 
@@ -325,6 +344,8 @@ def suggest(video: str, work: str, game: str, brief: str, duration_s: float, lan
         payload = planner_payload(frames, game, brief, duration_s, lang)
         reply = parse_planner_reply(post(payload, "")["raw"] if post else _agentcore(payload))
         if reply["state"] != "Ready" or not isinstance(reply["plan"], dict):
+            if "MaxTokensReachedException" in reply["text"]:
+                raise AnalysisError(PLANNER_LIMIT)
             raise AnalysisError(reply["text"] or "the planner could not make a proposal; try again")
         try:
             return normalize(_planner_raw(reply["plan"]), duration_s)

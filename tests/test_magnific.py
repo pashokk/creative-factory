@@ -69,7 +69,31 @@ class IntroTests(unittest.TestCase):
         self.assertEqual([round(w[1],2) for w in words], [0.25,5.05,14.0])
         self.assertEqual(len(spec.lines), 2)
 
+    def test_image_dry_run_rechecked_before_submit(self):
+        model = 'imagen-nano-banana-2'
+        exact = {'data': {'credits': 90, 'certainty': 'exact'}}
+        self.api.side_effect = [exact, exact, {'data': {'creation_id': 'frame1'}}]
+        q = self.service.quote('me','game','fish','1080p',model)
+        self.assertEqual(q['credits'], 90)
+        self.assertEqual(self.service.submit('me', q['id'])['status'], 'processing')
+        calls = self.api.call_args_list[1:]
+        self.assertEqual([c.args[0] for c in calls], [m.endpoint(model)+suffix for suffix in ('?dry_run=true','?dry_run=true','')])
+        self.assertEqual(calls[0].args[1], calls[-1].args[1])
+
+    def test_unconfirmed_quotes_block_spend(self):
+        model = 'imagen-nano-banana-2'
+        for data in [None, [], {'credits': 12, 'certainty': 'variable'},
+                     *({'credits': c} for c in (None, -1, True, '90', float('nan'), float('inf')))]:
+            self.api.return_value = {'data': data, 'meta': {'credits': 5}}
+            with self.assertRaises(HTTPException):
+                m.price({}, model)
+        self.api.return_value = {'data': {'credits': 0, 'certainty': 'exact'}}
+        self.assertEqual(m.price({}, model), 0)
+        with self.assertRaises(HTTPException):
+            m.price({}, 'grok-imagine-video-1-5')
+
     def test_frame_then_motion(self):
+        self.api.return_value = {'data': {'credits': 90, 'certainty': 'exact'}}
         key = self.service.quote('me','game','fish','1080p','gpt-2')['id']
         self.assertEqual(self.api.call_args.args[0], '/images/generate/gpt-2?dry_run=true')
         self.service.update(key, 'ready', remote='frame1')
@@ -78,6 +102,7 @@ class IntroTests(unittest.TestCase):
         for user, game in [('other','game'), ('me','other')]:
             with self.assertRaises(HTTPException):
                 self.service.quote(user,game,'pan','720p','kling-30',key)
+        self.api.return_value = self.quote
         model = 'grok-imagine-video-1-5'
         q = self.service.quote('me','game','pan','720p',model,key)
         path, body = self.api.call_args.args

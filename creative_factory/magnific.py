@@ -66,9 +66,14 @@ def request(path, body=None):
 
 def price(payload, model):
     result = request(endpoint(model) + "?dry_run=true", payload)
-    credits = result.get("meta", {}).get("credits")
+    # Magnific v2 dry runs: images return one price, videos a batch total.
+    field = "data" if model in IMAGES else "meta"
+    quote = result.get(field) if isinstance(result, dict) else None
+    credits = None
+    if isinstance(quote, dict) and quote.get("certainty", "exact") == "exact":
+        credits = quote.get("credits")
     if type(credits) not in (float, int) or not 0 <= credits <= 100000:
-        raise HTTPException(502, "No confirmed price from Magnific. No generation submitted.")
+        raise HTTPException(502, "Magnific did not confirm an exact price. Try another model. No generation submitted.")
     return credits
 
 
@@ -165,7 +170,10 @@ class Intros:
             if not changed.rowcount:
                 raise HTTPException(409, "Already submitted. Check status.")
         try:
-            remote = request(endpoint(model), payload)["data"][0]["creation_id"]
+            data = request(endpoint(model), payload)["data"]
+            if isinstance(data, list):
+                data, = data
+            remote = data["creation_id"]
             if not re.fullmatch(r"[A-Za-z0-9_-]+", remote):
                 raise ValueError
             self.update(key, "processing", remote=remote)

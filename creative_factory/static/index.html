@@ -741,7 +741,8 @@ function clipView(a) {
   $('#scene').value = a.scene || '';
   $('#quality').value = a.quality || '1080p';
   $('#introVoice').value = a.intro_voice || '';
-  $('#clipStatus').textContent = a.clipNote || '';
+  $('#clipStatus').textContent = [a.clipNote, a.imageModel && !a.frame && !pending && !a.busy
+    ? 'Generate the opening image first, or select “Skip · text to video” to price video directly.' : ''].filter(Boolean).join(' ');
   $('#buyIntro').hidden = c.status !== 'quoted';
   $('#buyIntro').textContent = 'Generate · ' + c.credits + ' credits';
   $('#refreshIntro').hidden = !pending;
@@ -886,8 +887,11 @@ async function runAi(every = false) {
   $('#aiMsg').textContent = every ? `Planning ${state.angles.length} angles… about a minute each.` : 'Looking at the footage… about a minute.'; $('#aiWhy').textContent = '';
   try {
     const others = state.angles.map((a, i) => ({ n: i + 1, hook: a.hook, lines: a.lines.map(l => l.text).filter(Boolean) })).filter((o, i) => i !== state.cur && (o.hook || o.lines.length));
+    const director = $('#director').value;
+    const bedrock = (director || $('#director').options[1]?.value) === 'agentcore';
+    const concise = bedrock ? 'Give one compact plan. Keep music and rationale to one sentence each plus requested SHOT/INTRO lines. ' : '';
     const { id } = await api('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ director:$('#director').value, game: state.game.name, footage_id: state.footageId, brief: ($('#dense').checked?'Write 6–12 connected voice lines, about two words per gameplay second in total. No gaps over one second. Finish before the end card. ':'') + 'Editing style ' + $('#pace').value + '. In rationale include up to four separate lines formatted SHOT: 6.2 0.5 0.4 #00ccff followed by the reason. Choose real highlight times in seconds relative to your selected cut, normalized x and y focal coordinates and a matching accent color. Leave two seconds between highlights. ' + $('#brief').value + (soft() ? ' End the rationale with INTRO: followed by one concrete, visual four-second scene idea with a subject, action and camera move for this game, without text or UI. Write a hook under eight words for a separate four-second teaser. Keep gameplay under 51 seconds. Use short voice lines that finish before the packshot.' : ''), lang: $('#lang').value,
+      body: JSON.stringify({ director, game: state.game.name, footage_id: state.footageId, brief: concise + ($('#dense').checked?'Write 6–12 connected voice lines, about two words per gameplay second in total. No gaps over one second. Finish before the end card. ':'') + 'Editing style ' + $('#pace').value + '. In rationale include up to four separate lines formatted SHOT: 6.2 0.5 0.4 #00ccff followed by the reason. Choose real highlight times in seconds relative to your selected cut, normalized x and y focal coordinates and a matching accent color. Leave two seconds between highlights. ' + $('#brief').value + (soft() ? ' End the rationale with INTRO: followed by one concrete, visual four-second scene idea with a subject, action and camera move for this game, without text or UI. Write a hook under eight words for a separate four-second teaser. Keep gameplay under 51 seconds. Use short voice lines that finish before the packshot.' : ''), lang: $('#lang').value,
         total: state.angles.length, index: state.cur + 1, others, every }) });
     for (;;) {
       await new Promise(r => setTimeout(r, 2500));
@@ -1096,7 +1100,7 @@ async function loadJobs() {
       el('td', { textContent: new Date(j.created * 1000).toLocaleString() }), el('td', { textContent: j.game }), el('td', { textContent: j.concept }), el('td', { textContent: j.angles || 1 }), el('td', { textContent: j.user.split('@')[0] }), el('td', {}, pill(j.status))); return tr; }));
   $('#jobsTable').replaceChildren(jobs.length ? t : el('p', { className: 'hint', textContent: 'No jobs yet.' }));
 }
-$$('#changes h3').find(h=>h.textContent.startsWith('v2.3.1'))?.insertAdjacentHTML('afterend','<p>Choose Auto for new concepts or Manual to link a Drive folder and ID. Preview export names and check v1–v99 before rendering.</p>');
+$$('#changes h3').find(h=>h.textContent.startsWith('v2.3.1'))?.insertAdjacentHTML('afterend','<p>AI fixes · Separate image and video quotes, Claude workspace support and clearer director errors.</p><p>Choose Auto for new concepts or Manual to link a Drive folder and ID. Preview export names and check v1–v99 before rendering.</p>');
 $('#openChanges').onclick = () => $('#changes').showModal();
 $('#closeChanges').onclick = () => $('#changes').close();
 function view(name) {
