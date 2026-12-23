@@ -54,6 +54,13 @@ class Variations(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'already taken'):
                 p.run_angles_job(spec,self.drive,reg,d,lambda _:None)
 
+    def test_batch_version_limit(self):
+        spec = p.JobSpec("g","Game","Test","src","logo",destination_id="folder",
+                         angle_count=2, angles=[dict(name="A"),dict(name="B")])
+        for first in (1, 98, 99, 100, 0):
+            spec.first_version = first
+            self.assertEqual("Choose versions within v1–v99" in p.validate(spec), first not in (1,98))
+
     def test_dense(self):
         starts=p.dense_starts([3]*6,4,30)
         self.assertAlmostEqual(starts[0],4.3)

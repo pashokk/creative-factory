@@ -68,6 +68,32 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(r.reserve("Word Cipher"), ("WC", 1))
         self.assertEqual(r.peek("Word Cipher"), ("WC", 2))
 
+    def test_lg_old_owner_and_cached_collision(self):
+        game = "Lemon or Gem (Car Flipper)"
+        with open(self.path, "w") as f:
+            json.dump({"scanned_at": self.now, "prefixes": {"LG": "legacy", "LG1": game.lower()},
+                       "ids": {"LG": [1], "LG1": [1]}}, f)
+        def scan():
+            self.scans += 1
+            return {"Legacy": ["LG001_v1_9x16_30s_EN.mp4"], game: ["LG[008]_Upgrade2_(10.12.26)"]}
+        r = Registry(self.path, scan, clock=lambda: self.now)
+        self.assertEqual(r.peek(game), ("LG", 9))
+        self.assertEqual(r.peek("Lemon or Gem", "lg"), ("LG", 9))
+        self.assertEqual(r.reserve(game), ("LG", 9))
+        self.assertEqual(r.peek(game), ("LG", 10))
+        self.assertEqual(self.scans, 1)
+        self.assertEqual(r.peek(game, "CF"), ("CF", 1))
+        with self.assertRaises(ValueError):
+            r.reserve(game, "LG", 8)
+        self.assertEqual(r.peek(game), ("LG", 10))
+        with open(self.path) as f:
+            self.assertEqual(json.load(f)["ids"]["LG1"], [1])
+
+    def test_lg_is_reserved_before_first_drive_scan(self):
+        r = self.reg(scan=False)
+        self.assertEqual(r.reserve("Lucky Garden"), ("LG1", 1))
+        self.assertEqual(r.reserve("Lemon or Gem"), ("LG", 1))
+
     def test_force_refresh(self):
         r = self.reg()
         r.refresh()

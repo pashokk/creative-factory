@@ -128,7 +128,11 @@ def assign_prefix(
     Explicit edits take precedence over defaults, including old cached names.
     """
     key = normalize_game(game)
-    owned = sorted(p for p, owner in prefix_map.items() if owner == key)
+    # The short and long Drive folder names share a single permanent LG counter.
+    # A historical scan can attribute LG to another game via a copied MP4.
+    if PREFIX_OVERRIDES.get(key) == "LG" and (not manual or validate_manual_prefix(manual) == "LG"):
+        return "LG"
+    owned = sorted(p for p, owner in prefix_map.items() if owner == key and p != "LG")
     if manual:
         base = validate_manual_prefix(manual)
     elif key in PREFIX_OVERRIDES:
@@ -142,7 +146,7 @@ def assign_prefix(
             f"cannot derive a prefix from {game!r}: ask for a manual two-letter abbreviation"
         )
     candidate, n = base, 0
-    while candidate in prefix_map and prefix_map[candidate] != key:
+    while candidate == "LG" or (candidate in prefix_map and prefix_map[candidate] != key):
         n += 1
         candidate = f"{base}{n}"
     return candidate

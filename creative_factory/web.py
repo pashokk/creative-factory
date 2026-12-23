@@ -183,7 +183,7 @@ def prefix_preview(game: str, manual: str = "", user: str = Depends(current_user
         prefix, cid = registry.peek(game, manual_prefix, number)
     except ValueError as e:
         return {"needs_manual": True, "suggestion": naming.suggest_prefix(game), "message": str(e)}
-    return {"needs_manual": False, "prefix": prefix, "next_id": f"{prefix}{cid:03d}"}
+    return {"needs_manual": False, "prefix": prefix, "date": datetime.date.today().strftime("%d.%m.%y"), "next_id": f"{prefix}{cid:03d}"}
 
 
 @app.get("/api/games/{game_id}/assets")

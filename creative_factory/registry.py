@@ -65,6 +65,13 @@ class Registry:
         at = state["scanned_at"]
         return at is None or self.clock() - at > self.max_age_s
 
+    def _needs_scan(self, state, game, requested):
+        # Refresh pre-fix caches once for LG, including caches younger than a week.
+        lg = naming.PREFIX_OVERRIDES.get(naming.normalize_game(game)) == "LG"
+        return self.scan is not None and (
+            requested is not None or self._stale(state) or (lg and not state.get("lg_reconciled"))
+        )
+
     def _merge_scan(self, state: dict) -> None:
         games = self.scan()
         for prefix, game in naming.build_prefix_map(games).items():
@@ -76,6 +83,7 @@ class Registry:
                     ids = state["ids"].setdefault(found[0], [])
                     if found[1] not in ids:
                         ids.append(found[1])
+        state["lg_reconciled"] = True
         state["scanned_at"] = self.clock()
 
     def refresh(self, force: bool = False) -> None:
@@ -92,7 +100,7 @@ class Registry:
         """Atomically pick the prefix and the next id for a game and record both."""
         with self._locked():
             state = self._load()
-            if self.scan is not None and (requested is not None or self._stale(state)):
+            if self._needs_scan(state, game, requested):
                 self._merge_scan(state)
             prefix = naming.assign_prefix(game, state["prefixes"], manual_prefix)
             ids = state["ids"].setdefault(prefix, [])
@@ -106,7 +114,7 @@ class Registry:
         """What reserve() would return right now, without recording anything."""
         with self._locked():
             state = self._load()
-            if self.scan is not None and (requested is not None or self._stale(state)):
+            if self._needs_scan(state, game, requested):
                 self._merge_scan(state)
                 self._save(state)
             prefix = naming.assign_prefix(game, state["prefixes"], manual_prefix)

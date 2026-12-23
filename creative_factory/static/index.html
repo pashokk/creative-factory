@@ -49,6 +49,16 @@
   .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
   .pill.ok { background: var(--okbg); color: var(--ok); } .pill.warn { background: var(--warnbg); color: var(--warn); } .pill.bad { background: var(--badbg); color: var(--bad); }
   .pill.run { background: var(--bg); color: var(--accent); }
+  .namingSummary { border:1px solid var(--line); background:var(--bg); overflow-wrap:anywhere; }
+  .namingSummary div { display:grid; grid-template-columns:100px minmax(0,1fr); gap:10px; padding:4px 0; }
+  .namingSummary code { display:block; margin:4px 0; }
+  .namingSummary summary, #autoFields summary { cursor:pointer; color:var(--accent); }
+  .namingMode { display:flex; flex-wrap:wrap; border:0; margin:18px 0 0; padding:0; gap:10px; }
+  .namingMode label { flex:1; min-width:150px; padding:12px; border:1px solid var(--line); border-radius:10px; margin:0; cursor:pointer; }
+  .namingMode label:has(:checked) { border-color:var(--accent); background:var(--bg); }
+  .namingMode small { display:block; margin-left:25px; font-weight:400; color:var(--muted); font-size:12px; }
+  #autoFields { font-size:13px; margin:8px 0; }
+  #manualFields[hidden], #reloadFolders[hidden] {display:none;}
   .note { padding: 9px 12px; border-radius: 8px; margin: 10px 0; font-size: 13px; }
   .note.warn { background: var(--warnbg); color: var(--warn); } .note.bad { background: var(--badbg); color: var(--bad); } .note.ok { background: var(--okbg); color: var(--ok); }
   .files { list-style: none; margin: 8px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
@@ -151,7 +161,7 @@
 
     <section class="card" data-step="0">
       <h2>1. Game and concept</h2>
-      <p class="hint">Games are the folders in the Creatives shared drive. Output goes to <code>Game / year / Creatives / XY[id]_Concept_(date)</code>.</p>
+      <p class="hint">Choose a game from the Creatives shared drive.</p>
       <label for="game">Game</label>
       <select id="game"></select>
       <div class="actions"><button class="btn ghost" id="newGameToggle" type="button">Add a new game</button></div>
@@ -159,19 +169,28 @@
         <label for="newGameName">New game name</label>
         <div class="row"><input type="text" id="newGameName" placeholder="Word Cipher"><button class="btn" id="newGameBtn" type="button" style="flex:0 0 auto">Create</button></div>
       </div>
+      <fieldset class="namingMode">
+        <legend class="hint">Naming</legend>
+        <label><input type="radio" name="namingMode" id="autoMode" checked> Auto<small>Start a new concept at v1</small></label>
+        <label><input type="radio" name="namingMode" id="manualMode"> Manual<small>Add variations to a saved concept</small></label>
+      </fieldset>
       <label for="destination">Save to Drive</label>
-      <select id="destination"><option value="">New concept</option></select>
-      <p class="hint" id="folderHint" role="status"></p>
-      <div id="newNaming" class="grid">
-        <div><label for="manualPrefix">Prefix override</label><input id="manualPrefix" type="text" placeholder="Automatic" maxlength="2"></div>
-        <div><label for="manualId">Creative ID</label><input id="manualId" type="number" min="1" max="999" placeholder="Next available"></div>
+      <select id="destination" disabled><option value="">Auto · create a new folder</option></select>
+      <details id="autoFields"><summary>Prefix override</summary>
+        <label for="manualPrefix">Two-letter prefix</label><input id="manualPrefix" type="text" placeholder="Automatic" maxlength="2">
+      </details>
+      <button id="reloadFolders" type="button" class="tab" hidden>Refresh folders</button>
+      <div class="row">
+        <div id="manualFields" hidden><label for="manualId">Folder ID</label><select id="manualId" disabled></select></div>
+        <div><label for="firstVersion">Starting version</label><select id="firstVersion" disabled><option value="1">v1</option></select></div>
+        <div><label for="versionsCount">Variations</label><select id="versionsCount"><option>1</option><option>2</option><option selected>3</option></select></div>
       </div>
-      <label for="firstVersion">Starting version</label><input id="firstVersion" type="number" min="1" max="99999" placeholder="Automatic · v1">
-      <div id="prefixBox" role="status"></div>
       <label for="concept">Concept name</label>
-      <input type="text" id="concept" placeholder="Hidden Phrase" maxlength="40">
-      <p class="hint">For new concepts this becomes the folder name, e.g. <code>WC[001]_Hidden_Phrase_(29.10.26)</code>.</p>
-      <div class="actions"><button class="btn" data-next>Next: assets</button></div>
+      <input type="text" id="concept" placeholder="Hidden Phrase" maxlength="80">
+      <p class="hint" id="folderHint">Choose a game to see the destination.</p>
+      <label>Naming summary</label>
+      <div id="prefixBox" role="status" aria-live="polite"></div>
+      <div class="actions"><button class="btn" id="nextAssets" disabled data-next>Next: assets</button></div>
     </section>
 
     <section class="card" data-step="1">
@@ -335,6 +354,7 @@ function canEnter(i) { return i === 0 || (state.game && $('#concept').value.trim
 function go(i) {
   if (state.step === 2) saveForm();
   state.step = i; renderSteps();
+  if (i===0) refreshCount();
   if (i === 3) enterPackshot(); if (i === 4) renderReview();
   if (i === 2) loadForm(); else $('#clipPlayer').pause();
   if (i === 2 && state.aiOn && aiFor !== state.footageId) runAi();
@@ -348,7 +368,7 @@ $$('[data-next]').forEach(b => b.onclick = () => {
 $$('[data-prev]').forEach(b => b.onclick = () => go(state.step - 1));
 
 // ---- game ----------------------------------------------------------------
-const prefixOk = () => state.prefix && !state.prefix.needs_manual;
+const prefixOk = () => !!state.prefix && (!isManual() || (!!state.dest && state.dest.id===$('#destination').value && +$('#firstVersion').value>=state.dest.next_version && +$('#firstVersion').value<=maxStart()));
 async function loadGames(selectId) {
   const games = await api('/api/games');
   const sel = $('#game'); sel.replaceChildren(el('option', { value: '', textContent: 'Choose a game…' }));
@@ -356,7 +376,7 @@ async function loadGames(selectId) {
   if (selectId) sel.value = selectId;
   sel.onchange = () => pickGame(games.find(g => g.id === sel.value));
 }
-async function pickGame(g, manual = '') {
+async function pickGame(g) {
   if (g?.id !== state.game?.id) {
     for (const a of state.angles) Object.assign(a, {clip:null, frame:null, scene:'', visual:'', intro_id:'', intro_voice:'', clipNote:''});
     $('#introId').value = ''; $('#introVoice').value = '';
@@ -365,65 +385,161 @@ async function pickGame(g, manual = '') {
   state.game = g || null; state.logo = state.bg = state.footageId = null;
   if (!state.rendering) { state.finished=false; $('#again').classList.add('hidden'); $('#jobView').replaceChildren(); }
   state.draft = state.prefix = state.dest = null;
-  $('#prefixBox').replaceChildren();
-  $('#destination').replaceChildren(new Option('New concept',''));
   $('#uploadMsg').textContent = ''; $('#uploadMsg').className = '';
-  for (const id of ['manualPrefix','manualId','firstVersion','concept']) $('#'+id).value = '';
-  $('#concept').readOnly = false;
-  $('#newNaming').classList.remove('hidden');
-  $('#firstVersion').placeholder = 'Automatic · v1';
-  $('#folderHint').textContent = '';
-  if (!g) return;
-  loadAssets();
-  updateNaming();
-  $('#folderHint').textContent = 'Looking for previous concepts…';
-  try {
-    const folders = await api('/api/games/'+g.id+'/concepts');
-    if (state.game !== g) return;
-    for (const f of folders) $('#destination').add(new Option(f.label,f.id));
-    $('#folderHint').textContent = folders.length ? 'Select a folder to add variations. Existing files stay in place.' : 'No previous numbered folders found.';
-  } catch (e) { if (state.game === g) $('#folderHint').textContent = e.message; }
+  $('#autoMode').checked = true;
+  $('#manualPrefix').value = $('#concept').value = '';
+  state.autoConcept = '';
+  state.labels = new Map();
+  if (g) loadAssets();
+  await switchNaming();
 }
 let namingRequest = 0;
-async function updateNaming() {
-  const g = state.game, n = ++namingRequest;
-  if (!g) return;
-  const folder = $('#destination').value, box = $('#prefixBox');
-  state.prefix = state.dest = null;
-  box.className = 'note'; box.textContent = 'Checking naming…';
-  $('#newNaming').classList.toggle('hidden', !!folder);
-  $('#concept').readOnly = !!folder;
-  try {
-    const manual = folder ? '' : $('#manualPrefix').value.trim().toUpperCase();
-    const number = folder ? '' : $('#manualId').value;
-    if (manual && !/^[A-Z]{2}$/.test(manual)) throw Error('Enter two letters A–Z.');
-    const data = await api(folder ? '/api/games/'+g.id+'/concepts?folder='+encodeURIComponent(folder)
-      : '/api/prefix?game='+encodeURIComponent(g.name)+'&manual='+manual+(number?'&number='+encodeURIComponent(number):''));
-    if (state.game !== g || n !== namingRequest) return;
-    if (data.needs_manual) throw Error(data.message);
-    if (folder) {
-      state.dest = data;
-      $('#concept').value = data.name;
-    }
-    const min = data.next_version || 1;
-    $('#firstVersion').placeholder = 'Automatic · v'+min;
-    const first = +($('#firstVersion').value || min);
-    if (!Number.isInteger(first) || first<min || first>99999) throw Error('Choose version '+min+' or higher.');
-    state.manual = manual;
-    state.prefix = {next_id:folder ? data.prefix+String(data.number).padStart(3,'0') : data.next_id};
-    renderAngleTabs();
-    box.className = 'note ok'; box.textContent = 'First export · '+state.prefix.next_id+'_v'+first+'_<ratio>_<duration>s_<language>.mp4';
-  } catch(e) {
-    if (n===namingRequest && state.game===g) { box.className='note warn'; box.textContent=e.message; }
-  }
+const isManual = () => $('#manualMode').checked;
+const padded = n => String(n).padStart(3,'0');
+const folderCode = f => f.prefix+'['+padded(f.number)+']';
+const folderTitle = f => f.name.replace(/^[A-Z]{2}\d*\[\d{3}\]_/, '').replace(/_\(\d{2}\.\d{2}\.\d{2,4}\)$/, '').replaceAll('_',' ');
+const maxStart = () => 100-state.angles.length;
+function namingStatus(message) {
+  state.prefix = null;
+  $('#prefixBox').className='note warn';
+  $('#prefixBox').textContent=message;
+  $('#nextAssets').disabled=true;
 }
-$('#destination').onchange = () => {
-  $('#concept').value = $('#firstVersion').value = '';
-  updateNaming();
+function previewFolder() {
+  if (state.dest) return state.dest.label;
+  const title=$('#concept').value.trim().replace(/[^0-9A-Za-z]+/g,'_').replace(/^_|_$/g,'');
+  return state.prefix.next_id.slice(0,-3)+'['+state.prefix.next_id.slice(-3)+']_'+(title || '…')+'_('+state.prefix.date+')';
+}
+function examples() {
+  const sizes=ratios(), lang=$('#lang').value.toUpperCase() || 'EN';
+  return state.angles.flatMap((a,i)=>sizes.map(r =>
+    state.prefix.next_id+'_v'+outputVersion(i+1)+'_'+r+'_'+Math.floor(a.trim_len+(soft()?9:5))+'s_'+lang+'.mp4'));
+}
+function summary() {
+  if (!state.prefix) return;
+  const title=$('#concept').value.trim(), box=$('#prefixBox'), files=examples();
+  const row=(label,value)=>el('div',{},el('strong',{textContent:label}),el('span',{textContent:value}));
+  box.className='note namingSummary';
+  box.replaceChildren(row('Naming',isManual()?'Manual · add variations':'Auto · new concept'),
+    row('Drive folder',previewFolder()),row('Concept',title || 'Enter a concept name'),
+    row('Versions',state.angles.map((a,i)=>'v'+outputVersion(i+1)).join(', ')),
+    row('First file',files[0] || 'Choose a ratio'));
+  if (files.length>1) box.append(el('details',{},el('summary',{textContent:'Preview all '+files.length+' filenames'}),
+    ...files.map(textContent=>el('code',{textContent}))));
+  $('#nextAssets').disabled=!title || !prefixOk();
+}
+function showVersions(min) {
+  const sel=$('#firstVersion');
+  sel.replaceChildren(...Array.from({length:99},(_,i)=>{
+    const option=new Option('v'+(i+1),String(i+1));
+    option.disabled=i+1<min || i+1>maxStart();
+    return option;
+  }));
+  sel.value=min<=maxStart()?String(min):'';
+  sel.disabled=!isManual() || !state.dest || !sel.value;
+}
+function refreshCount() {
+  $('#versionsCount').value=String(state.angles.length);
+  if (isManual() && state.dest) {
+    const current=+$('#firstVersion').value;
+    showVersions(state.dest.next_version);
+    if (current>=state.dest.next_version && current<=maxStart()) $('#firstVersion').value=String(current);
+    finishFolder();
+  } else summary();
+}
+function finishFolder() {
+  if (!$('#firstVersion').value) {
+    namingStatus(state.dest.next_version>99?'This folder has reached v99. Choose another folder.':'Reduce variations to fit through v99.');
+    return;
+  }
+  state.prefix={next_id:state.dest.prefix+padded(state.dest.number)};
+  renderAngleTabs(); summary();
+}
+async function selectFolder(id) {
+  const n=++namingRequest, f=state.folders.find(item=>item.id===id);
+  state.dest=null;
+  $('#destination').value=$('#manualId').value=id;
+  $('#concept').value=f ? (state.labels.get(id) ?? folderTitle(f)) : '';
+  showVersions(1);
+  namingStatus(f?'Checking existing variations…':'Choose a saved folder by name or ID.');
+  if (!f) return;
+  try {
+    const data=await api('/api/games/'+state.game.id+'/concepts?folder='+encodeURIComponent(id));
+    if (n!==namingRequest) return;
+    if (data.id!==id || data.name!==f.name) throw Error('Folder changed. Refresh the list.');
+    state.dest=data;
+    showVersions(data.next_version);
+    finishFolder();
+  } catch(e) { if (n===namingRequest) namingStatus(e.message); }
+}
+function populateFolders(list) {
+  state.folders=list;
+  const ids=$('#manualId'), folders=$('#destination');
+  const ordered=[...list].sort((a,b)=>a.prefix.localeCompare(b.prefix)||a.number-b.number);
+  folders.replaceChildren(new Option('Select an existing concept…',''),...ordered.map(f=>new Option(f.label,f.id)));
+  const options=[new Option('Choose ID…','')];
+  const grouped=new Map();
+  for (const f of ordered) {
+    const code=folderCode(f);
+    if (!grouped.has(code)) grouped.set(code,[]);
+    grouped.get(code).push(f);
+  }
+  for (const prefix of new Set(ordered.map(f=>f.prefix))) {
+    for (let i=1;i<=999;i++) {
+      const code=prefix+'['+padded(i)+']', matches=grouped.get(code);
+      if (matches) for (const f of matches)
+        options.push(new Option(matches.length>1?code+' · '+f.label:code,f.id));
+      else options.push(el('option',{textContent:code,disabled:true,value:'unused-'+code}));
+    }
+  }
+  ids.replaceChildren(...options);
+  folders.disabled=ids.disabled=!ordered.length;
+}
+async function switchNaming() {
+  const n=++namingRequest, manual=isManual(), g=state.game;
+  clearTimeout(state.namingTimer);
+  state.dest=null; state.manual=''; state.folders=[];
+  if (manual) $('#concept').value='';
+  else $('#concept').value=state.autoConcept || '';
+  $('#manualFields').hidden=!manual;
+  $('#autoFields').hidden=manual;
+  $('#reloadFolders').hidden=!manual;
+  $('#folderHint').textContent=manual?'Only folders already on Drive are selectable. Editing the concept changes the job label and keeps the original folder.':'A new folder and creative ID will be assigned at render time.';
+  $('#destination').replaceChildren(new Option(manual?'Select an existing concept…':'Auto · create a new folder',''));
+  $('#manualId').replaceChildren(new Option('Choose ID…',''));
+  $('#destination').disabled=$('#manualId').disabled=true;
+  $('#versionsCount').value=String(state.angles.length);
+  showVersions(1); renderAngleTabs();
+  namingStatus(!g?'Choose a game to preview naming.':manual?'Loading previous concepts…':'Checking the next available ID…');
+  if (!g) return;
+  try {
+    if (manual) {
+      const list=await api('/api/games/'+g.id+'/concepts');
+      if (n!==namingRequest) return;
+      populateFolders(list);
+      namingStatus(list.length?'Choose a saved folder by name or ID.':'No numbered folders found. Use Auto for the first concept.');
+    } else {
+      const prefix=$('#manualPrefix').value.trim().toUpperCase();
+      if (prefix && !/^[A-Z]{2}$/.test(prefix)) throw Error('Enter two letters A–Z.');
+      const data=await api('/api/prefix?game='+encodeURIComponent(g.name)+'&manual='+prefix);
+      if (n!==namingRequest) return;
+      if (data.needs_manual) { $('#autoFields').open=true; throw Error(data.message); }
+      state.manual=prefix; state.prefix=data; summary();
+    }
+  } catch(e) { if(n===namingRequest) namingStatus(e.message); }
+}
+$('#manualMode').onchange=$('#autoMode').onchange=$('#reloadFolders').onclick=switchNaming;
+$('#manualId').onchange=$('#destination').onchange=e=>selectFolder(e.target.value);
+$('#firstVersion').onchange=finishFolder;
+$('#versionsCount').onchange=e=>{setAngleCount(+e.target.value); refreshCount();};
+$('#concept').oninput=()=>{
+  if (!isManual()) state.autoConcept=$('#concept').value;
+  else if ($('#destination').value) state.labels.set($('#destination').value,$('#concept').value);
+  summary();
 };
-for (const id of ['manualPrefix','manualId','firstVersion']) $('#'+id).oninput = () => {
-  ++namingRequest; state.prefix = null; $('#prefixBox').textContent = 'Checking naming…';
-  clearTimeout(state.namingTimer); state.namingTimer=setTimeout(updateNaming,450);
+$('#manualPrefix').oninput=()=>{
+  ++namingRequest; clearTimeout(state.namingTimer); namingStatus('Checking prefix…');
+  state.namingTimer=setTimeout(switchNaming,350);
 };
 $('#newGameToggle').onclick = () => $('#newGame').classList.toggle('hidden');
 $('#newGameBtn').onclick = async () => {
@@ -541,6 +657,10 @@ function renderAngleTabs() {
 }
 function setAngleCount(n) {
   saveForm();
+  if (isManual() && state.dest && +$('#firstVersion').value + n - 1 > 99) {
+    alert('Choose an earlier available starting version or fewer variations. The last version is v99.');
+    return renderAngleTabs();
+  }
   if (n < state.angles.length) {
     const filled = state.angles.slice(n).some(a => a.hook.trim() || a.lines.some(l => l.text.trim()));
     if (filled && !confirm(`Remove angle${state.angles.length - n > 1 ? 's' : ''} ${state.angles.slice(n).map((a, i) => '_v' + (n + i + 1)).join(', ')} and what you wrote there?`)) return renderAngleTabs();
@@ -879,8 +999,8 @@ function currentSpec() {
     game_folder_id: state.game?.id, game: state.game?.name, concept: $('#concept').value.trim(),
     footage_id: state.footageId, logo_id: state.logo, endcard_bg_id: state.bg || null,
     dense_voice: $('#dense').checked, destination_id:state.dest?.id || '',
-    manual_id: state.dest ? null : +$('#manualId').value || null,
-    first_version: $('#firstVersion').value ? +$('#firstVersion').value : null,
+    manual_id: null,
+    first_version: isManual() ? +$('#firstVersion').value : null,
     manual_prefix: state.manual || null, lang: $('#lang').value.toUpperCase(),
     trim_start: first.trim_start, trim_len: first.trim_len, crop_top_pct: first.crop_top_pct, crop_bottom_pct: first.crop_bottom_pct,
     hook: first.hook, lines: first.lines, voice_id: first.voice_id, music_prompt: first.music_prompt,
@@ -894,7 +1014,7 @@ async function renderReview() {
   await enterPackshot();
   const s = currentSpec(), name = id => [...state.assets, ...state.footage].find(a => a.id === id)?.name.replace(/^(logo|endcard_bg)__/, '') || '—';
   const startVersion = s.first_version || state.dest?.next_version || 1;
-  const rows = [['Drive',state.dest?.label || 'Create a new concept'],['Game', s.game], ['Creative ID', state.prefix?.next_id], ['Concept', s.concept], ['Footage', name(s.footage_id)], ['Logo', name(s.logo_id)],
+  const rows = [['Drive',state.prefix ? previewFolder() : 'Check naming on step 1'],['Game', s.game], ['Creative ID', state.prefix?.next_id], ['Concept', s.concept], ['Footage', name(s.footage_id)], ['Logo', name(s.logo_id)],
     ['Language / subtitles', `${s.lang} · ${s.subtitles}`], ['Sizes', s.ratios.join(', ')]];
   if (s.soft_launch) rows.push(['Soft launch', `4 s intro + gameplay + 5 s packshot · ${s.limit_mb} MB max per file`]);
   s.angles.forEach((a,i) => { if (a.intro_voice) rows.push(['v' + (i+startVersion) + ' intro voice',a.intro_voice]); });
@@ -904,6 +1024,8 @@ async function renderReview() {
     if (words<a.trim_len*1.5 || a.lines.length<4) $('#problems').append(el('div',{className:'note warn',textContent:
       '_v'+outputVersion(i+1)+' · Short narration. Aim for about '+Math.round(a.trim_len*2)+' words over 6–12 lines. A measured pause above 2.5 s stops this render after speech generation.'}));
   }
+  if (prefixOk()) rows.push(['Planned filenames',examples().join(' · ')]);
+  else $('#problems').append(el('div',{className:'note warn',textContent:'Return to Game and choose a valid folder and version range.'}));
   const unused = state.angles.filter(a => ['processing','submitting','ready'].includes(a.clip?.status));
   if (s.soft_launch && unused.length) $('#problems').append(el('div', {className:'note warn', textContent:'Unapproved AI takes will be skipped. Return to Creative to approve them or render with the selected intros.'}));
   const pend = state.draft ? state.draft.angles.filter(a => !a.approved).map(a => '_v' + outputVersion(a.version)) : [];
@@ -915,7 +1037,7 @@ async function renderReview() {
 }
 $('#again').onclick = async () => {
   state.finished=false; $('#again').classList.add('hidden'); $('#jobView').replaceChildren();
-  $('#firstVersion').value=''; $('#manualId').value=''; await updateNaming(); go(0);
+  go(0); await switchNaming();
 };
 $('#render').onclick = async () => {
   if (!prefixOk() || state.rendering || state.finished) return;
@@ -974,6 +1096,7 @@ async function loadJobs() {
       el('td', { textContent: new Date(j.created * 1000).toLocaleString() }), el('td', { textContent: j.game }), el('td', { textContent: j.concept }), el('td', { textContent: j.angles || 1 }), el('td', { textContent: j.user.split('@')[0] }), el('td', {}, pill(j.status))); return tr; }));
   $('#jobsTable').replaceChildren(jobs.length ? t : el('p', { className: 'hint', textContent: 'No jobs yet.' }));
 }
+$$('#changes h3').find(h=>h.textContent.startsWith('v2.3.1'))?.insertAdjacentHTML('afterend','<p>Choose Auto for new concepts or Manual to link a Drive folder and ID. Preview export names and check v1–v99 before rendering.</p>');
 $('#openChanges').onclick = () => $('#changes').showModal();
 $('#closeChanges').onclick = () => $('#changes').close();
 function view(name) {

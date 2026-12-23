@@ -76,8 +76,8 @@ def validate(spec: JobSpec) -> list[str]:
         problems.append("Invalid creative ID")
     if spec.destination_id and (spec.manual_prefix or spec.manual_id is not None):
         problems.append("Existing folders keep their original prefix and ID")
-    if spec.first_version is not None and (type(spec.first_version) is not int or not 1 <= spec.first_version <= 99999):
-        problems.append("Invalid first version")
+    if spec.first_version is not None and (type(spec.first_version) is not int or not 1 <= spec.first_version <= 100 - max(1,len(spec.angles))):
+        problems.append("Choose versions within v1–v99")
     for name in ("game_folder_id", "game", "concept", "footage_id", "logo_id"):
         if not getattr(spec, name):
             problems.append(f"{name} is required")
@@ -496,6 +496,8 @@ def run_angles_job(spec: JobSpec, drive: Drive, registry: Registry, work: str, s
         if spec.first_version and first < dest["next_version"]:
             raise ValueError("Version already taken. Refresh the selected concept.")
         first = spec.first_version or dest["next_version"]
+        if first + len(angs) - 1 > 99:
+            raise ValueError("This batch exceeds v99. Choose fewer angles or a new concept.")
     else:
         say("Creating the Drive folder")
         folder_name = naming.folder_name(prefix, creative_id, spec.concept, today)
